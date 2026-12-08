@@ -297,9 +297,6 @@ where
             .map_err(|error| format!("Could not update the tray title: {error}"))?;
         tray.set_tooltip(Some(tooltip.to_owned()))
             .map_err(|error| format!("Could not update the tray tooltip: {error}"))?;
-        #[cfg(target_os = "macos")]
-        tray.set_icon_as_template(false)
-            .map_err(|error| format!("Could not configure the tray icon: {error}"))?;
         let registry = app.state::<TrayRegistry<R>>();
         let existing_menu = registry
             .menus
@@ -323,8 +320,10 @@ where
 
     let (menu, menu_state) = menu_builder()?;
     let builder = TrayIconBuilder::with_id(id)
+        // The state colour is the signal, so the icon is deliberately not a
+        // template image (the default); `icon_templated` would let macOS
+        // recolour it to monochrome.
         .icon(state_icon(color))
-        .icon_as_template(false)
         .title(title)
         .tooltip(tooltip)
         .menu(&menu)
