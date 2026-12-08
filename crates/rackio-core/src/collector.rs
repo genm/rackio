@@ -1,6 +1,5 @@
 use std::time::{Duration, Instant};
 
-use chrono::Utc;
 use sysinfo::{Components, Disks, Networks, System};
 
 use crate::{
@@ -169,7 +168,7 @@ impl SystemCollector {
         let temperature = self.hottest_temperature();
 
         MetricSample {
-            timestamp_ms: Utc::now().timestamp_millis(),
+            timestamp_ms: crate::wall_now_ms(),
             sequence: self.sequence,
             cpu_percent,
             memory_used_bytes,
