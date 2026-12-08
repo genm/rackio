@@ -20,7 +20,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use chrono::Utc;
 use rackio_core::{ConnectionPath, MetricSample, NodeState, TrendWindow};
 use rackio_iroh::{ClientConnection, PairingBundle, PairingError, TransportError};
 use rackio_protocol::{
@@ -121,7 +120,7 @@ impl RemoteFleet {
     }
 
     pub async fn snapshots(&self) -> Vec<RemoteMachineSnapshot> {
-        let now_ms = Utc::now().timestamp_millis();
+        let now_ms = rackio_core::wall_now_ms();
         self.snapshots
             .read()
             .await
@@ -201,7 +200,7 @@ impl RemoteFleet {
         encoded_bundle: &str,
     ) -> Result<RemoteMachineSnapshot, RemoteFleetError> {
         let bundle = PairingBundle::decode(encoded_bundle.trim())?;
-        validate_bundle(&bundle, Utc::now().timestamp_millis())?;
+        validate_bundle(&bundle, rackio_core::wall_now_ms())?;
         if self.registry.contains(&bundle.endpoint_id)? {
             return Err(RemoteFleetError::AlreadyPaired);
         }
@@ -258,7 +257,7 @@ impl RemoteFleet {
             state: NodeState::Degraded,
             path: ConnectionPath::Unknown,
             rtt_ms: None,
-            last_seen_ms: Some(Utc::now().timestamp_millis()),
+            last_seen_ms: Some(rackio_core::wall_now_ms()),
             trend: TrendWindow::default(),
             details: vec![String::from("health_unknown")],
         };
@@ -291,7 +290,7 @@ impl RemoteFleet {
                 &bundle.direct_addresses,
             ),
             relay_urls: bundle.relay_urls,
-            paired_at_ms: Utc::now().timestamp_millis(),
+            paired_at_ms: rackio_core::wall_now_ms(),
             last_snapshot: None,
         };
         self.registry.insert(record.clone())?;

@@ -17,7 +17,7 @@ tauri-build.workspace = true
 
 [dependencies]
 base64.workspace = true
-chrono.workspace = true
+jiff.workspace = true
 directories.workspace = true
 qrcode.workspace = true
 serde.workspace = true

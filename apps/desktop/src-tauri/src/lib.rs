@@ -155,7 +155,7 @@ async fn machine_history(endpoint_id: String, hours: u16) -> Result<serde_json::
             "History requires a paired endpoint and a range between 1 and 168 hours.",
         ));
     }
-    let to_ms = chrono::Utc::now().timestamp_millis();
+    let to_ms = jiff::Timestamp::now().as_millisecond();
     let from_ms = to_ms.saturating_sub(i64::from(hours) * 60 * 60 * 1_000);
     let response = daemon::request(serde_json::json!({
         "command": "query_history",
