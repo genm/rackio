@@ -9,7 +9,6 @@ use std::{
 };
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use chrono::Utc;
 use iroh::{EndpointAddr, EndpointId, TransportAddr};
 use rand::Rng;
 use serde::{Deserialize, Serialize};
@@ -196,7 +195,7 @@ impl PairingManager {
         let mut secret = Zeroizing::new([0_u8; PAIRING_SECRET_BYTES]);
         rand::rng().fill_bytes(secret.as_mut());
         let expires_at_ms =
-            Utc::now().timestamp_millis() + i64::try_from(PAIRING_WINDOW.as_millis()).unwrap_or(0);
+            rackio_core::wall_now_ms() + i64::try_from(PAIRING_WINDOW.as_millis()).unwrap_or(0);
         let encoded_secret = URL_SAFE_NO_PAD.encode(secret.as_ref());
         self.active = Some(PairingWindow {
             secret,
@@ -221,7 +220,7 @@ impl PairingManager {
         peer: EndpointId,
         supplied: &str,
     ) -> Result<(), PairingError> {
-        self.verify_and_consume_at(Utc::now().timestamp_millis(), peer, supplied)
+        self.verify_and_consume_at(rackio_core::wall_now_ms(), peer, supplied)
     }
 
     /// The expiry boundary is inclusive: a request that arrives in the window's
@@ -317,7 +316,7 @@ impl PeerRegistry {
             endpoint_id.to_string(),
             PeerRecord {
                 endpoint_id: endpoint_id.to_string(),
-                paired_at_ms: Utc::now().timestamp_millis(),
+                paired_at_ms: rackio_core::wall_now_ms(),
                 permissions,
             },
         );
@@ -347,7 +346,7 @@ impl PeerRegistry {
             key.clone(),
             PeerRecord {
                 endpoint_id: key,
-                paired_at_ms: Utc::now().timestamp_millis(),
+                paired_at_ms: rackio_core::wall_now_ms(),
                 permissions,
             },
         );
@@ -398,7 +397,6 @@ mod tests {
     use std::fs;
 
     use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-    use chrono::Utc;
     use iroh::SecretKey;
     use uuid::Uuid;
 
@@ -559,9 +557,9 @@ mod tests {
             "a manager with no window must not report one"
         );
 
-        let before = Utc::now().timestamp_millis();
+        let before = rackio_core::wall_now_ms();
         let bundle = manager.open(Uuid::new_v4(), key.public(), Vec::new(), Vec::new());
-        let after = Utc::now().timestamp_millis();
+        let after = rackio_core::wall_now_ms();
 
         let window_ms = i64::try_from(PAIRING_WINDOW.as_millis()).unwrap_or_default();
         assert_eq!(window_ms, 300_000, "the documented window is five minutes");

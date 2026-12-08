@@ -1,12 +1,19 @@
 use std::time::Instant;
 
-use chrono::Utc;
+/// Current wall-clock time in Unix milliseconds.
+///
+/// The single source of raw wall-clock reads; callers that need drift-proof
+/// time use [`Clock`] instead.
+#[must_use]
+pub fn wall_now_ms() -> i64 {
+    jiff::Timestamp::now().as_millisecond()
+}
 
 /// Wall-clock timestamps that cannot jump backwards or forwards while the
 /// process runs.
 ///
 /// Retention and staleness are *durations*, but they were derived from
-/// `Utc::now()`. A forward NTP step or a restored VM snapshot then made the
+/// `wall_now_ms()`. A forward NTP step or a restored VM snapshot then made the
 /// next prune delete the whole history, and a backward step froze staleness
 /// derivation and let new samples overwrite persisted rows. Anchoring the wall
 /// clock once and advancing it monotonically keeps those decisions stable for
@@ -24,7 +31,7 @@ impl Clock {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            wall_anchor_ms: Utc::now().timestamp_millis(),
+            wall_anchor_ms: wall_now_ms(),
             instant_anchor: Instant::now(),
         }
     }
@@ -58,7 +65,7 @@ mod tests {
     #[test]
     fn stays_close_to_wall_clock_at_creation() {
         let clock = Clock::new();
-        let drift = (clock.now_ms() - chrono::Utc::now().timestamp_millis()).abs();
+        let drift = (clock.now_ms() - super::wall_now_ms()).abs();
         assert!(drift < 1_000, "anchored clock drifted by {drift} ms");
     }
 }

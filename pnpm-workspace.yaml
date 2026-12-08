@@ -34,6 +34,9 @@ overrides:
   # The direct devDependency uses the patched 5.x release; this covers the
   # 4.x copy cosmiconfig resolves for @commitlint/load.
   js-yaml@>=4.0.0 <4.3.2: "4.3.2"
+  # GHSA-37g9-w4hg-h9qr: unbounded automatic pong responses exhaust memory,
+  # reached through the desktop test stack (vitest > happy-dom > ws).
+  ws@>=8.0.0 <8.23.0: "^8.23.1"
 allowBuilds:
   "@tauri-apps/cli": true
   esbuild: true

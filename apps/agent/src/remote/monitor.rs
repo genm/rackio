@@ -9,7 +9,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use chrono::Utc;
 use rackio_core::{ConnectionPath, NodeState, TrendSample};
 use rackio_iroh::{ClientConnection, TransportError};
 use rackio_protocol::{
@@ -119,7 +118,7 @@ async fn monitor_session(
         snapshot.state = health.state;
         snapshot.details = health.details;
         apply_connection_path(snapshot, &record.endpoint_id, path, rtt_ms);
-        snapshot.last_seen_ms = Some(Utc::now().timestamp_millis());
+        snapshot.last_seen_ms = Some(rackio_core::wall_now_ms());
     }
     // A reconnect that lands on the same path is not a path change, so the
     // event above is silent for it — yet an operator reading the log still
@@ -182,7 +181,7 @@ async fn monitor_session(
                 // and refreshes it every five seconds; re-applying the
                 // session-start health would pin a remote that later degraded
                 // to its original value for the whole session.
-                snapshot.last_seen_ms = Some(Utc::now().timestamp_millis());
+                snapshot.last_seen_ms = Some(rackio_core::wall_now_ms());
                 if should_persist {
                     *last_persisted = Some(Instant::now());
                     let snapshot = snapshot.clone();
@@ -199,7 +198,7 @@ async fn monitor_session(
             Some(response::Body::Heartbeat(_)) => {
                 let mut entries = snapshots.write().await;
                 if let Some(snapshot) = entries.get_mut(&record.endpoint_id) {
-                    snapshot.last_seen_ms = Some(Utc::now().timestamp_millis());
+                    snapshot.last_seen_ms = Some(rackio_core::wall_now_ms());
                 }
             }
             _ => return Err(RemoteFleetError::UnexpectedResponse("metrics event")),
@@ -334,7 +333,7 @@ async fn update_error(
             NodeState::Incompatible
         }
         RemoteFleetError::IdentityMismatch => NodeState::AuthError,
-        _ => snapshot.state_at(Utc::now().timestamp_millis()),
+        _ => snapshot.state_at(rackio_core::wall_now_ms()),
     };
     snapshot.details = vec![error.to_string()];
     if let Some(hint) = unreachable_hint(error, !record.relay_urls.is_empty()) {
