@@ -3,7 +3,6 @@ use std::{
     sync::{Arc, Mutex as StdMutex},
 };
 
-use chrono::Utc;
 use iroh::{Endpoint, EndpointId, endpoint::Connection};
 use rackio_core::{
     ConnectionPath, HealthSnapshot, HistoryResolution, MetricSample, MetricStore, NodeInfo,
@@ -497,7 +496,7 @@ async fn watch_metrics(
             _ = heartbeat.tick() => {
                 let sequence = latest.borrow().as_ref().map_or(0, |sample| sample.sequence);
                 write_response(send, response::Body::Heartbeat(Heartbeat {
-                    timestamp_ms: Utc::now().timestamp_millis(),
+                    timestamp_ms: rackio_core::wall_now_ms(),
                     sequence,
                 })).await?;
             }

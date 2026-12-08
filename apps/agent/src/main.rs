@@ -1,7 +1,6 @@
 mod remote;
 mod runtime;
 
-use chrono::Utc;
 use clap::{Parser, Subcommand};
 use remote::RemoteHistoryResolution;
 use runtime::{LocalCommand, app_paths, request_local, run_daemon};
@@ -270,7 +269,7 @@ async fn main() -> anyhow::Result<()> {
 /// the default because a week of two-second samples is not a table anyone
 /// scrolls; `raw` exists for short windows where the real cadence matters.
 fn history_request(endpoint_id: String, hours: u16, resolution: &str) -> LocalCommand {
-    let to_ms = Utc::now().timestamp_millis();
+    let to_ms = rackio_core::wall_now_ms();
     let from_ms = to_ms.saturating_sub(i64::from(hours) * 60 * 60 * 1_000);
     LocalCommand::QueryHistory {
         endpoint_id,
