@@ -21,11 +21,11 @@
     "test:license-refresh": "node -e \"require('node:fs').mkdirSync('test-results',{recursive:true})\" && node --test --test-reporter=junit --test-reporter-destination=test-results/license-refresh.junit.xml scripts/refresh-pr-license-notices.test.mjs"
   },
   "devDependencies": {
-    "@commitlint/cli": "21.2.4",
-    "@commitlint/config-conventional": "21.2.4",
+    "@commitlint/cli": "21.3.0",
+    "@commitlint/config-conventional": "21.3.0",
     "js-yaml": "5.5.0",
-    "oxfmt": "0.76.0",
-    "oxlint": "1.91.0",
+    "oxfmt": "0.81.0",
+    "oxlint": "1.96.0",
     "smol-toml": "1.9.1"
   },
   "packageManager": "pnpm@12.16.1"
