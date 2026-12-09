@@ -459,9 +459,9 @@ mod tests {
         assert!(config.bind_port.is_none());
         // Unconfigured is not unmonitored: a machine nobody has tuned still
         // reports a filling disk, memory pressure and a saturated processor.
-        assert!(config.alerts.is_empty());
+        assert_eq!(config.alerts, Vec::<AlertRuleConfig>::new());
         assert!(config.alerts_enabled);
-        assert!(config.advertise_addresses.is_empty());
+        assert_eq!(config.advertise_addresses, Vec::<SocketAddr>::new());
         assert_eq!(rules(&config), rackio_core::default_alert_rules());
     }
 
@@ -475,7 +475,7 @@ mod tests {
 
         let config = load_config(&paths).unwrap_or_else(|error| panic!("{error}"));
 
-        assert!(rules(&config).is_empty());
+        assert_eq!(rules(&config), Vec::<rackio_core::AlertRule>::new());
         assert_eq!(
             config
                 .resolved_alert_rules()
@@ -616,7 +616,7 @@ mod tests {
 
         remove_advertise_address(&mut addresses, address("198.51.100.7:41641"))
             .unwrap_or_else(|error| panic!("{error}"));
-        assert!(addresses.is_empty());
+        assert_eq!(addresses, Vec::<SocketAddr>::new());
     }
 
     #[test]
@@ -667,11 +667,11 @@ mod tests {
         let written = std::fs::read_to_string(paths.config.join("config.json"))
             .unwrap_or_else(|error| panic!("{error}"));
         assert!(!written.contains("\"alerts\""), "{written}");
-        assert!(
+        assert_eq!(
             load_config(&paths)
                 .unwrap_or_else(|error| panic!("{error}"))
-                .alerts
-                .is_empty()
+                .alerts,
+            Vec::<AlertRuleConfig>::new()
         );
     }
 
