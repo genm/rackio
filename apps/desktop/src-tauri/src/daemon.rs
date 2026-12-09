@@ -149,10 +149,7 @@ mod tests {
     async fn a_wedged_daemon_fails_with_an_explicit_timeout() {
         tokio::time::pause();
         let result = bounded_exchange(std::future::pending()).await;
-        let message = result
-            .err()
-            .map(|error| error.to_string())
-            .unwrap_or_default();
+        let message = result.err().map_or_default(|error| error.to_string());
         assert_eq!(message, "daemon did not respond within 3 seconds");
     }
 

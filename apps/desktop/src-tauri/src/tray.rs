@@ -344,8 +344,7 @@ fn update_status_tray(app: &AppHandle, state: &str, message: &str) {
     let ids = registry
         .machine_ids
         .lock()
-        .map(|ids| ids.iter().cloned().collect::<Vec<_>>())
-        .unwrap_or_default();
+        .map_or_default(|ids| ids.iter().cloned().collect::<Vec<_>>());
     if ids.is_empty() {
         let sections = vec![status_section(message)];
         if upsert_tray(
@@ -384,8 +383,7 @@ fn update_machine_trays(app: &AppHandle, snapshot: &TrayFleetSnapshot) {
     let registered_ids = registry
         .machine_ids
         .lock()
-        .map(|ids| ids.clone())
-        .unwrap_or_default();
+        .map_or_default(|ids| ids.clone());
     let status_slot =
         registered_ids.contains("rackio-status") && app.tray_by_id("rackio-status").is_some();
     let fleet_sections = fleet_tray_sections(&snapshot.nodes);
@@ -882,7 +880,10 @@ mod tests {
         );
         // An unreachable machine still appears in the snapshot, so it keeps its
         // item and degrades in place rather than disappearing silently.
-        assert!(retired_tray_ids(&registered, &registered).is_empty());
+        assert_eq!(
+            retired_tray_ids(&registered, &registered),
+            Vec::<String>::new()
+        );
     }
 
     #[test]

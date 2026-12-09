@@ -283,7 +283,7 @@ mod tests {
         project_health(&mut health, None, &[]);
 
         assert_eq!(health.state, NodeState::Healthy);
-        assert!(health.details.is_empty());
+        assert_eq!(health.details, Vec::<String>::new());
     }
 
     #[test]
@@ -318,7 +318,7 @@ mod tests {
         health.storage_degraded = false;
         project_health(&mut health, None, &[]);
 
-        assert!(health.details.is_empty());
+        assert_eq!(health.details, Vec::<String>::new());
         assert_eq!(health.state, NodeState::Healthy);
     }
 
