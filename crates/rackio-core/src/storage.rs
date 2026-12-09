@@ -1125,11 +1125,11 @@ mod tests {
             .enforce_size_cap_bytes(1)
             .unwrap_or_else(|error| panic!("{error}"));
 
-        assert!(
+        assert_eq!(
             store
                 .query(0, i64::MAX, HistoryResolution::Raw)
-                .unwrap_or_else(|error| panic!("{error}"))
-                .is_empty()
+                .unwrap_or_else(|error| panic!("{error}")),
+            Vec::<MetricSample>::new()
         );
         assert!(
             store

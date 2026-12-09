@@ -817,7 +817,7 @@ mod tests {
             &target("server.test", 22),
             ["[other.test]:22 ssh-ed25519 AAAAAnotherHost"].into_iter(),
         );
-        assert!(retained.is_empty());
+        assert_eq!(retained, Vec::<String>::new());
     }
 
     #[test]

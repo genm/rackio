@@ -1,7 +1,7 @@
 [tools]
 node = "26.14.0"
 "github:pnpm/pnpm" = "12.26.0"
-rust = "1.97.1"
+rust = "1.100.1"
 just = "1.57.0"
 "aqua:evilmartians/lefthook" = "2.1.10"
 "aqua:gitleaks/gitleaks" = "8.30.1"

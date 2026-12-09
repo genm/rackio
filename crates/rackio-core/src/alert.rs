@@ -573,7 +573,7 @@ fn percentage(used: u64, total: u64) -> f64 {
 #[cfg(test)]
 mod tests {
     use crate::{
-        AlertEvaluator, AlertRule, Comparison, DiskMetric, MetricSample, NodeState,
+        AlertEvaluator, AlertRule, AlertSignal, Comparison, DiskMetric, MetricSample, NodeState,
         TemperatureMetric,
     };
 
@@ -606,17 +606,15 @@ mod tests {
         };
         let mut evaluator = AlertEvaluator::default();
 
-        assert!(
-            evaluator
-                .evaluate(&sample(90.0), std::slice::from_ref(&rule))
-                .is_empty()
+        assert_eq!(
+            evaluator.evaluate(&sample(90.0), std::slice::from_ref(&rule)),
+            Vec::<AlertSignal>::new()
         );
         let raised = evaluator.evaluate(&sample(90.0), std::slice::from_ref(&rule));
         assert!(raised[0].active);
-        assert!(
-            evaluator
-                .evaluate(&sample(95.0), std::slice::from_ref(&rule))
-                .is_empty()
+        assert_eq!(
+            evaluator.evaluate(&sample(95.0), std::slice::from_ref(&rule)),
+            Vec::<AlertSignal>::new()
         );
         let recovered = evaluator.evaluate(&sample(20.0), std::slice::from_ref(&rule));
         assert!(!recovered[0].active);
@@ -649,10 +647,9 @@ mod tests {
             "CPU is unavailable; threshold recovery is unconfirmed"
         );
         assert_eq!(evaluator.worst_active_severity(), None);
-        assert!(
-            evaluator
-                .evaluate(&unreadable, std::slice::from_ref(&rule))
-                .is_empty()
+        assert_eq!(
+            evaluator.evaluate(&unreadable, std::slice::from_ref(&rule)),
+            Vec::<AlertSignal>::new()
         );
         assert!(evaluator.evaluate(&sample(90.0), std::slice::from_ref(&rule))[0].active);
     }
@@ -958,20 +955,25 @@ mod tests {
 
         // A healthy machine stays silent no matter how long it runs.
         for _ in 0..5 {
-            assert!(
-                evaluator
-                    .evaluate(&with_disk(50, 100, "/"), &rules)
-                    .is_empty()
+            assert_eq!(
+                evaluator.evaluate(&with_disk(50, 100, "/"), &rules),
+                Vec::<AlertSignal>::new()
             );
         }
         assert_eq!(evaluator.worst_active_severity(), None);
-        assert!(evaluator.active_details().is_empty());
+        assert_eq!(evaluator.active_details(), Vec::<String>::new());
 
         // 91 % crosses the warning level, but only after the required run of
         // samples: the first two ticks must stay quiet.
         let filling = with_disk(91, 100, "/");
-        assert!(evaluator.evaluate(&filling, &rules).is_empty());
-        assert!(evaluator.evaluate(&filling, &rules).is_empty());
+        assert_eq!(
+            evaluator.evaluate(&filling, &rules),
+            Vec::<AlertSignal>::new()
+        );
+        assert_eq!(
+            evaluator.evaluate(&filling, &rules),
+            Vec::<AlertSignal>::new()
+        );
         let raised = evaluator.evaluate(&filling, &rules);
         assert_eq!(raised.len(), 1);
         assert!(raised[0].active);
@@ -1001,7 +1003,7 @@ mod tests {
             let _ = evaluator.evaluate(&freed, &rules);
         }
         assert_eq!(evaluator.worst_active_severity(), None);
-        assert!(evaluator.active_details().is_empty());
+        assert_eq!(evaluator.active_details(), Vec::<String>::new());
     }
 
     #[test]
@@ -1107,7 +1109,7 @@ mod tests {
 
         let _ = evaluator.evaluate(&sample(90.0), &[]);
         assert_eq!(evaluator.worst_active_severity(), None);
-        assert!(evaluator.active_details().is_empty());
+        assert_eq!(evaluator.active_details(), Vec::<String>::new());
     }
 
     fn override_for(id: &str) -> super::AlertRuleConfig {
@@ -1200,7 +1202,10 @@ mod tests {
         for comparison in [Comparison::GreaterThanOrEqual, Comparison::LessThanOrEqual] {
             let swap = rule("swap", "swap_percent", comparison, 0.0);
             let mut evaluator = AlertEvaluator::default();
-            assert!(evaluator.evaluate(&without_swap, &[swap]).is_empty());
+            assert_eq!(
+                evaluator.evaluate(&without_swap, &[swap]),
+                Vec::<AlertSignal>::new()
+            );
             assert_eq!(evaluator.worst_active_severity(), None);
         }
     }
@@ -1351,10 +1356,9 @@ mod tests {
             severity: NodeState::Critical,
         };
 
-        assert!(
-            AlertEvaluator::default()
-                .evaluate(&sample(90.0), &[rule])
-                .is_empty()
+        assert_eq!(
+            AlertEvaluator::default().evaluate(&sample(90.0), &[rule]),
+            Vec::<AlertSignal>::new()
         );
     }
 }

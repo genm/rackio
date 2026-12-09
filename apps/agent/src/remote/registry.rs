@@ -332,11 +332,9 @@ mod tests {
             .unwrap_or_else(|| panic!("an unpaired machine must not be created by a refresh"));
 
         assert!(matches!(error, RemoteFleetError::UnknownMachine));
-        assert!(
-            registry
-                .list()
-                .unwrap_or_else(|error| panic!("{error}"))
-                .is_empty()
+        assert_eq!(
+            registry.list().unwrap_or_else(|error| panic!("{error}")),
+            Vec::<super::RemoteMachineRecord>::new()
         );
     }
 
