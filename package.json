@@ -28,5 +28,5 @@
     "oxlint": "1.96.0",
     "smol-toml": "1.9.1"
   },
-  "packageManager": "pnpm@12.16.1"
+  "packageManager": "pnpm@12.26.0"
 }
