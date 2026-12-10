@@ -1,5 +1,5 @@
 [tools]
-node = "26.14.0"
+node = "26.15.0"
 "github:pnpm/pnpm" = "12.26.0"
 rust = "1.100.1"
 just = "1.57.0"
