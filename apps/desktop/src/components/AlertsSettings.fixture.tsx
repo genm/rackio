@@ -77,7 +77,7 @@ const FAILURES: Record<string, SettingsFailure> = {
 };
 
 /** An in-browser stand-in for the daemon, so the editor is tested without IPC. */
-function fakeApi(scenario: Scenario): AlertsApi {
+export function fakeApi(scenario: Scenario): AlertsApi {
   let stored = initial();
   let revision = 1;
   const record = (method: string, ...args: unknown[]) => {

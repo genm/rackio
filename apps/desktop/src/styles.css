@@ -1400,3 +1400,104 @@ h2 {
   cursor: not-allowed;
   opacity: 0.5;
 }
+
+/* Settings shell */
+.settings-shell {
+  width: min(1040px, 100%);
+}
+
+.settings-topbar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.settings-topbar button {
+  padding: 8px 12px;
+  border: 1px solid #2c3a32;
+  border-radius: 8px;
+  color: #dfe8e2;
+  background: #141b17;
+  cursor: pointer;
+}
+
+.settings-layout {
+  display: grid;
+  grid-template-columns: 170px minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.settings-layout nav ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.settings-layout nav button {
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: #9ba8a0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.settings-layout nav button:hover {
+  color: #dfe8e2;
+  background: #141b17;
+}
+
+.settings-layout nav button[aria-current="page"] {
+  border-color: #2c3a32;
+  color: #dfe8e2;
+  background: #1b2820;
+}
+
+.settings-layout button:focus-visible,
+.settings-topbar button:focus-visible,
+.settings-page h2:focus-visible {
+  outline: 2px solid #69db98;
+  outline-offset: 2px;
+}
+
+.settings-page {
+  display: grid;
+  gap: 14px;
+}
+
+.settings-unavailable {
+  display: grid;
+  gap: 10px;
+  padding: 18px;
+  border: 1px dashed #2c3a32;
+  border-radius: 12px;
+  color: #99a69f;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.settings-unavailable code {
+  justify-self: start;
+  padding: 8px 11px;
+  border: 1px solid #343c37;
+  border-radius: 7px;
+  color: #c8d3cc;
+  background: #0c100e;
+}
+
+@media (max-width: 760px) {
+  .settings-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .settings-layout nav ul {
+    grid-auto-flow: column;
+    overflow-x: auto;
+  }
+}
