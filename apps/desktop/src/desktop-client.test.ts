@@ -17,13 +17,21 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 import {
+  addAdvertiseAddress,
   bootstrapSsh,
   createPairingShare,
   fetchFleetSnapshot,
   fetchMachineHistory,
+  fetchNetworkSettings,
   importPairingBundle,
   inspectSshHost,
+  removeAdvertiseAddress,
+  resetAlerts,
   savePairingBundle,
+  setAlertRuleEnabled,
+  setAlertsEnabled,
+  setListenPort,
+  setRelay,
   setTrayIcon,
 } from "./desktop-client";
 import type { FleetSnapshot, SshBootstrapInput, SshProgress, SshTarget } from "./types";
@@ -133,5 +141,74 @@ describe("desktop IPC client", () => {
     tauri.invoke.mockRejectedValueOnce(rejection);
 
     await expect(fetchFleetSnapshot()).rejects.toBe(rejection);
+  });
+});
+
+describe("settings commands", () => {
+  beforeEach(() => {
+    tauri.invoke.mockReset();
+    tauri.invoke.mockResolvedValue({});
+  });
+
+  it("reads the network settings through the typed command only", async () => {
+    await fetchNetworkSettings();
+    expect(tauri.invoke).toHaveBeenCalledWith("settings_get");
+  });
+
+  it("sends the revision the form was loaded from, or an explicit null", async () => {
+    await setListenPort(4000, "r1");
+    expect(tauri.invoke).toHaveBeenLastCalledWith("network_set_listen_port", {
+      port: 4000,
+      expectedRevision: "r1",
+    });
+    await setListenPort(null);
+    expect(tauri.invoke).toHaveBeenLastCalledWith("network_set_listen_port", {
+      port: null,
+      expectedRevision: null,
+    });
+  });
+
+  it("clears the relay with null instead of omitting it", async () => {
+    await setRelay(null, null, "r1");
+    expect(tauri.invoke).toHaveBeenLastCalledWith("network_set_relay", {
+      relayUrl: null,
+      caCertificate: null,
+      expectedRevision: "r1",
+    });
+  });
+
+  it("carries the revision on address and alert mutations", async () => {
+    await addAdvertiseAddress("203.0.113.7:4000", "r1");
+    expect(tauri.invoke).toHaveBeenLastCalledWith("network_add_advertise_address", {
+      address: "203.0.113.7:4000",
+      expectedRevision: "r1",
+    });
+    await removeAdvertiseAddress("203.0.113.7:4000");
+    expect(tauri.invoke).toHaveBeenLastCalledWith("network_remove_advertise_address", {
+      address: "203.0.113.7:4000",
+      expectedRevision: null,
+    });
+    await setAlertRuleEnabled("cpu", false, "r2");
+    expect(tauri.invoke).toHaveBeenLastCalledWith("alerts_rule_enabled", {
+      id: "cpu",
+      enabled: false,
+      expectedRevision: "r2",
+    });
+    await resetAlerts(undefined, "r2");
+    expect(tauri.invoke).toHaveBeenLastCalledWith("alerts_reset", {
+      id: null,
+      expectedRevision: "r2",
+    });
+    await setAlertsEnabled(true);
+    expect(tauri.invoke).toHaveBeenLastCalledWith("alerts_set_enabled", {
+      enabled: true,
+      expectedRevision: null,
+    });
+  });
+
+  it("passes a daemon refusal through unchanged for the form to classify", async () => {
+    const failure = { state: "conflict", message: "changed", currentRevision: "r9" };
+    tauri.invoke.mockRejectedValueOnce(failure);
+    await expect(setListenPort(4000, "r1")).rejects.toBe(failure);
   });
 });

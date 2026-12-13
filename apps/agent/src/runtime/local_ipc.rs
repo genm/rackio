@@ -16,9 +16,9 @@ use tokio::sync::watch;
 use crate::remote::{RemoteFleet, RemoteHistoryResolution, RemoteMachineSnapshot};
 
 use super::config::{
-    AppPaths, add_advertise_address, load_config, parse_advertise_address,
-    remove_advertise_address, save_config, validate_bind_port, validate_relay_ca_certificate,
-    validate_relay_url,
+    AgentConfig, AppPaths, ConfigUpdateError, add_advertise_address, config_revision, load_config,
+    parse_advertise_address, remove_advertise_address, update_config, validate_bind_port,
+    validate_relay_ca_certificate, validate_relay_url,
 };
 
 // The Windows local IPC listener has its own connect loop, so these bound the
@@ -59,6 +59,10 @@ pub enum LocalCommand {
         endpoint_id: String,
     },
     RelaySet {
+        /// The configuration revision the caller edited from; see
+        /// [`LocalCommand::SettingsGet`]. Absent applies to whatever is stored.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_revision: Option<String>,
         relay_url: Option<String>,
         /// The PEM file whose certificate authority signs the relay's TLS
         /// certificate, for a relay a public CA would never issue for. Absent
@@ -69,20 +73,37 @@ pub enum LocalCommand {
         ca_certificate: Option<PathBuf>,
     },
     BindPortSet {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_revision: Option<String>,
         bind_port: Option<u16>,
     },
     /// Inspect and change this machine's local health thresholds.
     Alerts {
         #[serde(flatten)]
         alert: AlertCommand,
+        /// Refuse the change when the stored configuration is no longer the
+        /// revision the caller read. Absent applies to whatever is stored.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_revision: Option<String>,
     },
     AdvertiseAddressAdd {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_revision: Option<String>,
         address: String,
     },
     AdvertiseAddressRemove {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_revision: Option<String>,
         address: String,
     },
     AdvertiseAddressList,
+    /// Read the network settings the daemon stores next to the values its
+    /// running endpoint was bound with, and the revision to edit from.
+    ///
+    /// The two are reported separately because they differ after a change that
+    /// needs a restart: showing the stored value as if it were running would
+    /// claim an applied change the daemon has not made.
+    SettingsGet,
     Doctor,
 }
 
@@ -156,6 +177,11 @@ pub struct LocalResponse {
     pub error: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
+    /// A stable machine-readable reason for a failure a client must tell apart
+    /// from an ordinary refusal: `conflict` (stale `expected_revision`) or
+    /// `saved_not_applied` (stored, but the running daemon did not take it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
 }
 
 impl LocalResponse {
@@ -166,6 +192,7 @@ impl LocalResponse {
                 data: Some(data),
                 error: None,
                 warnings: Vec::new(),
+                code: None,
             },
             Err(error) => Self::failure(error),
         }
@@ -178,6 +205,7 @@ impl LocalResponse {
                 data: Some(data),
                 error: None,
                 warnings: vec![warning.to_string()],
+                code: None,
             },
             Err(error) => Self::failure(error),
         }
@@ -189,6 +217,31 @@ impl LocalResponse {
             data: None,
             error: Some(error.to_string()),
             warnings: Vec::new(),
+            code: None,
+        }
+    }
+
+    fn coded_failure(code: &str, error: impl std::fmt::Display, data: serde_json::Value) -> Self {
+        Self {
+            ok: false,
+            data: Some(data),
+            error: Some(error.to_string()),
+            warnings: Vec::new(),
+            code: Some(code.to_owned()),
+        }
+    }
+
+    /// Map a refused configuration update onto the wire. A stale revision is a
+    /// conflict the client resolves by re-reading, not a generic failure.
+    fn config_failure(error: ConfigUpdateError) -> Self {
+        match error {
+            ConfigUpdateError::Conflict { current } => Self::coded_failure(
+                "conflict",
+                "the configuration changed since it was read; reload it and retry",
+                serde_json::json!({ "current_revision": current }),
+            ),
+            ConfigUpdateError::Rejected(reason) => Self::failure(reason),
+            ConfigUpdateError::Storage(error) => Self::failure(error),
         }
     }
 }
@@ -215,6 +268,102 @@ struct FleetPayload {
     remotes: Vec<RemoteMachineSnapshot>,
 }
 
+/// The network values the running endpoint was bound with.
+///
+/// The endpoint reads these once, when it binds, so they stay what they were
+/// until the daemon restarts however often the stored configuration changes.
+/// Comparing them with the stored values is what tells an operator whether a
+/// change is already in effect.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct EffectiveNetwork {
+    relay_url: Option<String>,
+    relay_ca_certificate: Option<PathBuf>,
+    bind_port: Option<u16>,
+    advertise_addresses: Vec<SocketAddr>,
+}
+
+impl EffectiveNetwork {
+    pub(super) fn from_config(config: &AgentConfig) -> Self {
+        Self {
+            relay_url: config.relay_url.clone(),
+            relay_ca_certificate: config.relay_ca_certificate.clone(),
+            bind_port: config.bind_port,
+            advertise_addresses: config.advertise_addresses.clone(),
+        }
+    }
+
+    /// The fields whose stored value differs from the bound one.
+    fn pending_restart(&self, saved: &Self) -> Vec<&'static str> {
+        let mut pending = Vec::new();
+        if self.relay_url != saved.relay_url {
+            pending.push("relay_url");
+        }
+        if self.relay_ca_certificate != saved.relay_ca_certificate {
+            pending.push("relay_ca_certificate");
+        }
+        if self.bind_port != saved.bind_port {
+            pending.push("bind_port");
+        }
+        if self.advertise_addresses != saved.advertise_addresses {
+            pending.push("advertise_addresses");
+        }
+        pending
+    }
+}
+
+/// The settings read model: stored values, running values, and what a restart
+/// would change. Carries no secret and no metric payload.
+fn network_payload(
+    config: &AgentConfig,
+    revision: &str,
+    effective: &EffectiveNetwork,
+) -> serde_json::Value {
+    let saved = EffectiveNetwork::from_config(config);
+    let pending = effective.pending_restart(&saved);
+    serde_json::json!({
+        "saved": true,
+        "revision": revision,
+        "restart_required": !pending.is_empty(),
+        "relay_url": config.relay_url,
+        "relay_ca_certificate": config.relay_ca_certificate,
+        "bind_port": config.bind_port,
+        "advertise_addresses": config.advertise_addresses,
+        "network": {
+            "saved": saved,
+            "effective": effective,
+            "pending_restart": pending,
+        },
+    })
+}
+
+fn settings_get(paths: &AppPaths, effective: &EffectiveNetwork) -> LocalResponse {
+    // Read the revision first: a write landing between the two reads then
+    // makes the caller's next save conflict instead of overwriting silently.
+    let revision = match config_revision(paths) {
+        Ok(revision) => revision,
+        Err(error) => return LocalResponse::failure(error),
+    };
+    match load_config(paths) {
+        Ok(config) => LocalResponse::success(network_payload(&config, &revision, effective)),
+        Err(error) => LocalResponse::failure(error),
+    }
+}
+
+/// Apply one network change as a serialized, revision-checked update.
+fn network_change(
+    paths: &AppPaths,
+    effective: &EffectiveNetwork,
+    expected_revision: Option<&str>,
+    change: impl FnOnce(&mut AgentConfig) -> Result<(), String>,
+) -> LocalResponse {
+    match update_config(paths, expected_revision, change) {
+        Ok((config, revision)) => {
+            LocalResponse::success(network_payload(&config, &revision, effective))
+        }
+        Err(error) => LocalResponse::config_failure(error),
+    }
+}
+
 /// Everything a local command may act on.
 ///
 /// Bundled rather than threaded through each platform listener: three listener
@@ -228,6 +377,8 @@ pub(super) struct LocalContext {
     /// The live rule set the sampler evaluates. Publishing here is what makes a
     /// threshold change take effect without restarting the daemon.
     alert_rules: watch::Sender<Vec<rackio_core::AlertRule>>,
+    /// What the endpoint was bound with; see [`EffectiveNetwork`].
+    effective_network: EffectiveNetwork,
 }
 
 impl LocalContext {
@@ -237,6 +388,7 @@ impl LocalContext {
         runtime: Arc<NodeRuntime>,
         remote_fleet: RemoteFleet,
         alert_rules: watch::Sender<Vec<rackio_core::AlertRule>>,
+        effective_network: EffectiveNetwork,
     ) -> Arc<Self> {
         Arc::new(Self {
             paths,
@@ -244,6 +396,7 @@ impl LocalContext {
             runtime,
             remote_fleet,
             alert_rules,
+            effective_network,
         })
     }
 }
@@ -421,6 +574,7 @@ async fn handle_local(context: &LocalContext, command: LocalCommand) -> LocalRes
         runtime,
         remote_fleet,
         alert_rules,
+        effective_network,
     } = context;
     match command {
         LocalCommand::Status | LocalCommand::Doctor => {
@@ -469,31 +623,15 @@ async fn handle_local(context: &LocalContext, command: LocalCommand) -> LocalRes
             Ok(removed) => LocalResponse::success(serde_json::json!({ "revoked": removed })),
             Err(error) => LocalResponse::failure(error),
         },
-        LocalCommand::Alerts { alert } => handle_alerts(paths, alert_rules, alert),
-        LocalCommand::BindPortSet { bind_port } => {
-            if let Err(error) = validate_bind_port(bind_port) {
-                return LocalResponse::failure(error);
-            }
-            // Preserve every other configured value for the same reason the
-            // relay setting does: one field must not discard the rest.
-            let mut config = match load_config(paths) {
-                Ok(config) => config,
-                Err(error) => return LocalResponse::failure(error),
-            };
-            config.bind_port = bind_port;
-            match save_config(paths, &config) {
-                Ok(()) => LocalResponse::success(serde_json::json!({
-                    "saved": true,
-                    "restart_required": true
-                })),
-                Err(error) => LocalResponse::failure(error),
-            }
-        }
-        LocalCommand::AdvertiseAddressAdd { address } => {
-            update_advertise_addresses(paths, &address, add_advertise_address)
-        }
-        LocalCommand::AdvertiseAddressRemove { address } => {
-            update_advertise_addresses(paths, &address, remove_advertise_address)
+        LocalCommand::Alerts {
+            alert,
+            expected_revision,
+        } => handle_alerts(paths, alert_rules, expected_revision.as_deref(), alert),
+        command @ (LocalCommand::BindPortSet { .. }
+        | LocalCommand::AdvertiseAddressAdd { .. }
+        | LocalCommand::AdvertiseAddressRemove { .. }
+        | LocalCommand::RelaySet { .. }) => {
+            handle_network_change(paths, effective_network, command)
         }
         LocalCommand::AdvertiseAddressList => match load_config(paths) {
             Ok(config) => LocalResponse::success(serde_json::json!({
@@ -501,11 +639,75 @@ async fn handle_local(context: &LocalContext, command: LocalCommand) -> LocalRes
             })),
             Err(error) => LocalResponse::failure(error),
         },
+        LocalCommand::SettingsGet => settings_get(paths, effective_network),
+    }
+}
+
+/// The commands that change a network setting, each as one serialized,
+/// revision-checked update that reports the stored and the running values.
+fn handle_network_change(
+    paths: &AppPaths,
+    effective: &EffectiveNetwork,
+    command: LocalCommand,
+) -> LocalResponse {
+    match command {
+        LocalCommand::BindPortSet {
+            expected_revision,
+            bind_port,
+        } => set_bind_port(paths, effective, expected_revision.as_deref(), bind_port),
+        LocalCommand::AdvertiseAddressAdd {
+            expected_revision,
+            address,
+        } => update_advertise_addresses(
+            paths,
+            effective,
+            expected_revision.as_deref(),
+            &address,
+            add_advertise_address,
+        ),
+        LocalCommand::AdvertiseAddressRemove {
+            expected_revision,
+            address,
+        } => update_advertise_addresses(
+            paths,
+            effective,
+            expected_revision.as_deref(),
+            &address,
+            remove_advertise_address,
+        ),
         LocalCommand::RelaySet {
+            expected_revision,
             relay_url,
             ca_certificate,
-        } => set_relay(paths, relay_url, ca_certificate),
+        } => set_relay(
+            paths,
+            effective,
+            expected_revision.as_deref(),
+            relay_url,
+            ca_certificate,
+        ),
+        // Routed here only for the four commands above; refuse anything else
+        // rather than guess.
+        _ => LocalResponse::failure("not a network settings change"),
     }
+}
+
+/// Change the fixed listen port. Only this field changes: `update_config`
+/// carries every other stored value over, so one setting never discards the
+/// rest. The endpoint binds once, so a change is pending until a restart.
+fn set_bind_port(
+    paths: &AppPaths,
+    effective: &EffectiveNetwork,
+    expected_revision: Option<&str>,
+    bind_port: Option<u16>,
+) -> LocalResponse {
+    if let Err(error) = validate_bind_port(bind_port) {
+        return LocalResponse::failure(error);
+    }
+    network_change(paths, effective, expected_revision, |config| {
+        config.bind_port = bind_port;
+        Ok(())
+    })
 }
 
 /// Apply one operator change to the relay and its trust anchor, and persist it.
@@ -527,6 +729,8 @@ async fn handle_local(context: &LocalContext, command: LocalCommand) -> LocalRes
 /// when it binds.
 fn set_relay(
     paths: &AppPaths,
+    effective: &EffectiveNetwork,
+    expected_revision: Option<&str>,
     relay_url: Option<String>,
     ca_certificate: Option<PathBuf>,
 ) -> LocalResponse {
@@ -538,24 +742,14 @@ fn set_relay(
     {
         return LocalResponse::failure(error);
     }
-    // Preserve every other configured value. Rebuilding the struct from these
-    // fields would silently discard the operator's alert thresholds on the next
-    // relay change.
-    let mut config = match load_config(paths) {
-        Ok(config) => config,
-        Err(error) => return LocalResponse::failure(error),
-    };
-    config.relay_url = relay_url;
-    config.relay_ca_certificate = ca_certificate;
-    match save_config(paths, &config) {
-        Ok(()) => LocalResponse::success(serde_json::json!({
-            "saved": true,
-            "restart_required": true,
-            "relay_url": config.relay_url,
-            "relay_ca_certificate": config.relay_ca_certificate
-        })),
-        Err(error) => LocalResponse::failure(error),
-    }
+    // Only the relay and its anchor change: `update_config` carries every other
+    // stored value over, so a relay change never discards the operator's alert
+    // thresholds.
+    network_change(paths, effective, expected_revision, |config| {
+        config.relay_url = relay_url;
+        config.relay_ca_certificate = ca_certificate;
+        Ok(())
+    })
 }
 
 /// The operator's entry for `id`, created empty if this is their first change
@@ -575,9 +769,10 @@ fn alert_entry<'a>(
         .unwrap_or_else(|| unreachable!("the entry was just pushed"))
 }
 
-fn alert_listing(config: &super::config::AgentConfig) -> LocalResponse {
+fn alert_listing(config: &AgentConfig, revision: &str) -> LocalResponse {
     match config.resolved_alert_rules() {
         Ok(rules) => LocalResponse::success(serde_json::json!({
+            "revision": revision,
             "alerts_enabled": config.alerts_enabled,
             "rules": rules.into_iter().map(AlertRuleView::from).collect::<Vec<_>>(),
         })),
@@ -595,26 +790,30 @@ fn alert_listing(config: &super::config::AgentConfig) -> LocalResponse {
 fn update_alerts(
     paths: &AppPaths,
     alert_rules: &watch::Sender<Vec<rackio_core::AlertRule>>,
-    change: impl FnOnce(&mut super::config::AgentConfig),
+    expected_revision: Option<&str>,
+    change: impl FnOnce(&mut AgentConfig),
 ) -> LocalResponse {
-    let mut config = match load_config(paths) {
-        Ok(config) => config,
-        Err(error) => return LocalResponse::failure(error),
+    // Validation runs inside the update, before anything is written.
+    let (config, revision) = match update_config(paths, expected_revision, |config| {
+        change(config);
+        config.alert_rules().map(|_| ())
+    }) {
+        Ok(saved) => saved,
+        Err(error) => return LocalResponse::config_failure(error),
     };
-    change(&mut config);
     let effective = match config.alert_rules() {
         Ok(rules) => rules,
         Err(error) => return LocalResponse::failure(error),
     };
-    if let Err(error) = save_config(paths, &config) {
-        return LocalResponse::failure(error);
-    }
     if alert_rules.send(effective).is_err() {
         // The sampler is gone, so the saved rules are not the running ones.
         // Reporting success here would tell an operator their machine is
-        // watching a threshold that nothing is evaluating.
-        return LocalResponse::failure(
+        // watching a threshold that nothing is evaluating; reporting a plain
+        // failure would hide that the change is stored.
+        return LocalResponse::coded_failure(
+            "saved_not_applied",
             "thresholds were saved but the sampler is not running; restart the daemon",
+            serde_json::json!({ "revision": revision }),
         );
     }
     tracing::info!(
@@ -622,19 +821,26 @@ fn update_alerts(
         alerts_enabled = config.alerts_enabled,
         "local health thresholds changed"
     );
-    alert_listing(&config)
+    alert_listing(&config, &revision)
 }
 
 fn handle_alerts(
     paths: &AppPaths,
     alert_rules: &watch::Sender<Vec<rackio_core::AlertRule>>,
+    expected_revision: Option<&str>,
     command: AlertCommand,
 ) -> LocalResponse {
     match command {
-        AlertCommand::List => match load_config(paths) {
-            Ok(config) => alert_listing(&config),
-            Err(error) => LocalResponse::failure(error),
-        },
+        AlertCommand::List => {
+            let revision = match config_revision(paths) {
+                Ok(revision) => revision,
+                Err(error) => return LocalResponse::failure(error),
+            };
+            match load_config(paths) {
+                Ok(config) => alert_listing(&config, &revision),
+                Err(error) => LocalResponse::failure(error),
+            }
+        }
         AlertCommand::Set {
             id,
             metric,
@@ -642,7 +848,7 @@ fn handle_alerts(
             threshold,
             consecutive_samples,
             severity,
-        } => update_alerts(paths, alert_rules, |config| {
+        } => update_alerts(paths, alert_rules, expected_revision, |config| {
             let entry = alert_entry(config, &id);
             // Absent means "leave as is": an operator raising a threshold must
             // not silently reset the sample window along with it.
@@ -662,16 +868,22 @@ fn handle_alerts(
                 entry.severity = severity;
             }
         }),
-        AlertCommand::RuleEnabled { id, enabled } => update_alerts(paths, alert_rules, |config| {
-            alert_entry(config, &id).enabled = Some(enabled);
-        }),
-        AlertCommand::Reset { id } => update_alerts(paths, alert_rules, |config| match id {
-            Some(id) => config.alerts.retain(|entry| entry.id != id),
-            None => config.alerts.clear(),
-        }),
-        AlertCommand::Enabled { enabled } => update_alerts(paths, alert_rules, |config| {
-            config.alerts_enabled = enabled;
-        }),
+        AlertCommand::RuleEnabled { id, enabled } => {
+            update_alerts(paths, alert_rules, expected_revision, |config| {
+                alert_entry(config, &id).enabled = Some(enabled);
+            })
+        }
+        AlertCommand::Reset { id } => {
+            update_alerts(paths, alert_rules, expected_revision, |config| match id {
+                Some(id) => config.alerts.retain(|entry| entry.id != id),
+                None => config.alerts.clear(),
+            })
+        }
+        AlertCommand::Enabled { enabled } => {
+            update_alerts(paths, alert_rules, expected_revision, |config| {
+                config.alerts_enabled = enabled;
+            })
+        }
     }
 }
 
@@ -687,6 +899,8 @@ fn handle_alerts(
 /// but not `status.direct_addresses` and not path selection.
 fn update_advertise_addresses(
     paths: &AppPaths,
+    effective: &EffectiveNetwork,
+    expected_revision: Option<&str>,
     address: &str,
     update: fn(&mut Vec<SocketAddr>, SocketAddr) -> Result<(), String>,
 ) -> LocalResponse {
@@ -694,23 +908,9 @@ fn update_advertise_addresses(
         Ok(address) => address,
         Err(error) => return LocalResponse::failure(error),
     };
-    // Preserve every other configured value, for the same reason the relay and
-    // listen-port commands do.
-    let mut config = match load_config(paths) {
-        Ok(config) => config,
-        Err(error) => return LocalResponse::failure(error),
-    };
-    if let Err(error) = update(&mut config.advertise_addresses, address) {
-        return LocalResponse::failure(error);
-    }
-    match save_config(paths, &config) {
-        Ok(()) => LocalResponse::success(serde_json::json!({
-            "saved": true,
-            "restart_required": true,
-            "advertise_addresses": config.advertise_addresses
-        })),
-        Err(error) => LocalResponse::failure(error),
-    }
+    network_change(paths, effective, expected_revision, |config| {
+        update(&mut config.advertise_addresses, address)
+    })
 }
 
 /// The direct candidates a pairing bundle carries: the addresses this machine
@@ -1062,6 +1262,7 @@ mod tests {
         let response = super::handle_alerts(
             &paths,
             &rules,
+            None,
             super::AlertCommand::Set {
                 id: String::from("disk-capacity-warning"),
                 metric: None,
@@ -1102,6 +1303,7 @@ mod tests {
         let response = super::handle_alerts(
             &paths,
             &rules,
+            None,
             super::AlertCommand::Set {
                 id: String::from("disk-capacity-warning"),
                 metric: Some(String::from("gpu_percent")),
@@ -1133,6 +1335,7 @@ mod tests {
         let off = super::handle_alerts(
             &paths,
             &rules,
+            None,
             super::AlertCommand::Enabled { enabled: false },
         );
 
@@ -1148,6 +1351,7 @@ mod tests {
         let on = super::handle_alerts(
             &paths,
             &rules,
+            None,
             super::AlertCommand::Enabled { enabled: true },
         );
         assert!(on.ok, "{on:?}");
@@ -1169,6 +1373,7 @@ mod tests {
         let response = super::handle_alerts(
             &paths,
             &rules,
+            None,
             super::AlertCommand::Enabled { enabled: false },
         );
 
@@ -1180,6 +1385,213 @@ mod tests {
                 .is_some_and(|error| error.contains("restart")),
             "{response:?}"
         );
+        // A client must be able to tell "stored but not running" from a plain
+        // refusal, and learn the revision that was stored.
+        assert_eq!(response.code.as_deref(), Some("saved_not_applied"));
+        assert!(
+            response
+                .data
+                .as_ref()
+                .and_then(|data| data.get("revision"))
+                .is_some()
+        );
+    }
+
+    fn effective_of(paths: &super::AppPaths) -> super::EffectiveNetwork {
+        super::EffectiveNetwork::from_config(
+            &super::load_config(paths).unwrap_or_else(|error| panic!("{error}")),
+        )
+    }
+
+    fn revision_of(response: &super::LocalResponse) -> String {
+        response
+            .data
+            .as_ref()
+            .and_then(|data| data.get("revision"))
+            .and_then(serde_json::Value::as_str)
+            .map_or_else(|| panic!("no revision in {response:?}"), str::to_owned)
+    }
+
+    fn bind_port(port: Option<u16>, expected_revision: Option<&str>) -> super::LocalCommand {
+        super::LocalCommand::BindPortSet {
+            expected_revision: expected_revision.map(str::to_owned),
+            bind_port: port,
+        }
+    }
+
+    #[test]
+    fn a_network_change_is_pending_until_the_running_endpoint_has_it() {
+        let directory = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
+        let paths = context_paths(directory.path());
+        let effective = effective_of(&paths);
+
+        let changed = super::handle_network_change(&paths, &effective, bind_port(Some(4100), None));
+        assert!(changed.ok, "{changed:?}");
+        let data = changed
+            .data
+            .as_ref()
+            .unwrap_or_else(|| panic!("{changed:?}"));
+        assert_eq!(data["restart_required"], serde_json::json!(true));
+        assert_eq!(
+            data["network"]["pending_restart"],
+            serde_json::json!(["bind_port"])
+        );
+        // The running endpoint is still bound the way it was.
+        assert_eq!(
+            data["network"]["effective"]["bind_port"],
+            serde_json::Value::Null
+        );
+        assert_eq!(
+            data["network"]["saved"]["bind_port"],
+            serde_json::json!(4100)
+        );
+
+        // Putting the value back needs no restart: nothing differs any more.
+        let reverted = super::handle_network_change(&paths, &effective, bind_port(None, None));
+        let data = reverted
+            .data
+            .as_ref()
+            .unwrap_or_else(|| panic!("{reverted:?}"));
+        assert_eq!(data["restart_required"], serde_json::json!(false));
+    }
+
+    #[test]
+    fn a_stale_form_cannot_overwrite_a_newer_change_to_the_same_field() {
+        let directory = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
+        let paths = context_paths(directory.path());
+        let effective = effective_of(&paths);
+        let read = super::settings_get(&paths, &effective);
+        assert!(read.ok, "{read:?}");
+        let seen = revision_of(&read);
+
+        // A CLI writer lands first.
+        let cli = super::handle_network_change(&paths, &effective, bind_port(Some(4200), None));
+        assert!(cli.ok, "{cli:?}");
+
+        let stale =
+            super::handle_network_change(&paths, &effective, bind_port(Some(4300), Some(&seen)));
+        assert!(!stale.ok);
+        assert_eq!(stale.code.as_deref(), Some("conflict"));
+        assert_eq!(
+            stale
+                .data
+                .as_ref()
+                .and_then(|data| data.get("current_revision")),
+            Some(&serde_json::json!(revision_of(&cli)))
+        );
+        let stored = super::load_config(&paths).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(stored.bind_port, Some(4200));
+
+        // Re-reading and retrying from the current revision succeeds.
+        let retried = super::handle_network_change(
+            &paths,
+            &effective,
+            bind_port(Some(4300), Some(&revision_of(&cli))),
+        );
+        assert!(retried.ok, "{retried:?}");
+    }
+
+    #[test]
+    fn a_stale_alert_edit_is_a_conflict_and_changes_neither_file_nor_sampler() {
+        let directory = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
+        let paths = context_paths(directory.path());
+        let effective = effective_of(&paths);
+        let (rules, _receiver) = super::watch::channel(Vec::new());
+        let seen = revision_of(&super::settings_get(&paths, &effective));
+        let moved = super::handle_network_change(&paths, &effective, bind_port(Some(4400), None));
+        assert!(moved.ok, "{moved:?}");
+
+        let response = super::handle_alerts(
+            &paths,
+            &rules,
+            Some(&seen),
+            super::AlertCommand::Enabled { enabled: false },
+        );
+
+        assert_eq!(response.code.as_deref(), Some("conflict"), "{response:?}");
+        assert!(rules.borrow().is_empty(), "nothing may reach the sampler");
+        let stored = super::load_config(&paths).unwrap_or_else(|error| panic!("{error}"));
+        assert!(stored.alerts_enabled);
+        assert_eq!(stored.bind_port, Some(4400));
+    }
+
+    #[test]
+    fn a_network_change_keeps_the_alert_thresholds_it_did_not_touch() {
+        let directory = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
+        let paths = context_paths(directory.path());
+        let effective = effective_of(&paths);
+        let (rules, _receiver) = super::watch::channel(Vec::new());
+        let tuned = super::handle_alerts(
+            &paths,
+            &rules,
+            None,
+            super::AlertCommand::Set {
+                id: String::from("disk-capacity-warning"),
+                metric: None,
+                comparison: None,
+                threshold: Some(81.0),
+                consecutive_samples: None,
+                severity: None,
+            },
+        );
+        assert!(tuned.ok, "{tuned:?}");
+
+        let changed = super::handle_network_change(&paths, &effective, bind_port(Some(4500), None));
+        assert!(changed.ok, "{changed:?}");
+
+        let saved = std::fs::read_to_string(paths.config.join("config.json"))
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert!(saved.contains("disk-capacity-warning"), "{saved}");
+    }
+
+    #[test]
+    fn an_unreadable_configuration_is_an_error_not_default_settings() {
+        let directory = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
+        let paths = context_paths(directory.path());
+        let effective = effective_of(&paths);
+        std::fs::create_dir_all(&paths.config).unwrap_or_else(|error| panic!("{error}"));
+        std::fs::write(paths.config.join("config.json"), "{ not json")
+            .unwrap_or_else(|error| panic!("{error}"));
+
+        let read = super::settings_get(&paths, &effective);
+
+        assert!(!read.ok, "{read:?}");
+        assert!(read.data.is_none());
+    }
+
+    #[test]
+    fn commands_without_a_revision_still_parse_for_older_clients() {
+        let command: super::LocalCommand =
+            serde_json::from_str(r#"{"command":"bind_port_set","bind_port":4000}"#)
+                .unwrap_or_else(|error| panic!("{error}"));
+        assert!(matches!(
+            command,
+            super::LocalCommand::BindPortSet {
+                expected_revision: None,
+                bind_port: Some(4000)
+            }
+        ));
+        let alerts: super::LocalCommand =
+            serde_json::from_str(r#"{"command":"alerts","alerts":"enabled","enabled":false}"#)
+                .unwrap_or_else(|error| panic!("{error}"));
+        assert!(matches!(
+            alerts,
+            super::LocalCommand::Alerts {
+                expected_revision: None,
+                ..
+            }
+        ));
+        let with_revision: super::LocalCommand = serde_json::from_str(
+            r#"{"command":"alerts","alerts":"enabled","enabled":false,"expected_revision":"abc"}"#,
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
+        assert!(matches!(
+            with_revision,
+            super::LocalCommand::Alerts {
+                expected_revision: Some(_),
+                ..
+            }
+        ));
     }
 
     #[tokio::test]
