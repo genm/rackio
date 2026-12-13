@@ -42,6 +42,7 @@ export function Dashboard({
   onNotificationThresholdChange = () => undefined,
   onCreatePairingShare = async () => undefined,
   onTrayIconChange = async () => undefined,
+  onOpenSettings,
 }: {
   snapshot: FleetSnapshot;
   pairing?: PairingStatus;
@@ -61,6 +62,8 @@ export function Dashboard({
   onNotificationThresholdChange?: (threshold: NotificationThreshold) => void;
   onCreatePairingShare?: () => Promise<void>;
   onTrayIconChange?: (node: FleetNode, icon: string | null) => Promise<void>;
+  /** Present only where a Settings destination exists; absent hides the entry. */
+  onOpenSettings?: () => void;
 }) {
   const [cardMetrics, setCardMetrics] = useStoredMetricMap();
   const [compareOpen, setCompareOpen] = useState(false);
@@ -103,6 +106,11 @@ export function Dashboard({
           </div>
         </div>
         <div className="topbar-actions">
+          {onOpenSettings === undefined ? null : (
+            <button type="button" className="pair-button" onClick={onOpenSettings}>
+              Settings
+            </button>
+          )}
           <NotificationControls
             status={notificationState}
             onEnable={onEnableNotifications}
