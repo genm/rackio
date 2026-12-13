@@ -145,6 +145,39 @@ one last-known remote snapshot for truthful offline display across a viewer
 restart. Detailed local and remote history is queried from the machine that
 owns it and is not permanently replicated by the viewer.
 
+## Settings and apply state
+
+The desktop changes daemon settings only through typed Tauri commands that
+build one local-IPC command each; the renderer never sends a daemon command or
+writes a file. The P2P protocol is unchanged.
+
+**Read model.** `settings_get` returns the stored network values (relay, relay
+CA path, listen port, advertised addresses), the values the running endpoint
+was bound with, the fields that wait for a restart (`pending_restart`), and an
+opaque `revision`. The endpoint binds once, so a stored network change is
+pending until the daemon restarts; putting a value back clears it. An
+unreadable configuration is an error, never default settings.
+
+**Writes.** Every configuration write is one serialized load, change, validate
+and save step inside the daemon, so a CLI write and a GUI write cannot overwrite
+each other's fields. A mutation may carry `expected_revision`. A stale one is
+refused with code `conflict` and the current revision, and nothing is written.
+Omitting it applies to whatever is stored, which keeps existing CLI commands
+unchanged. A form saves one operation; there is no atomic multi-field save.
+
+**Failure states.** A settings form must render these differently:
+
+| State | Meaning | Next step |
+| --- | --- | --- |
+| `rejected` | Daemon refused the input; stored values unchanged | Fix the input |
+| `conflict` | A newer change exists; nothing written | Reload, re-apply the edit |
+| `saved_not_applied` | Stored, but the running daemon did not take it; not a rollback | Restart the daemon |
+| `unavailable` | Daemon not reached; nothing sent | Retry later |
+| `denied` | The OS refused access to the daemon | Check group or account access |
+| `uncertain` | Request was written, no answer; may or may not be stored | Read the settings before reporting success or retrying |
+
+No automatic daemon restart is added.
+
 ## Version policy
 
 The original design assumed pre-1.0 iroh. Implementation began after iroh 1.0,
