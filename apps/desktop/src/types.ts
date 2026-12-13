@@ -205,6 +205,8 @@ export interface AlertRule {
   severity: AlertSeverity;
   enabled: boolean;
   source: "built_in" | "configured";
+  /** Whether Rackio ships a rule with this id; a configured rule that is not shipped is the user's own. */
+  shipped: boolean;
 }
 
 /** The daemon's read-back after listing or changing this machine's rules. */
@@ -212,6 +214,8 @@ export interface AlertListing {
   /** The configuration revision this listing was read at; send it back as `expectedRevision`. */
   revision: string;
   alerts_enabled: boolean;
+  /** How long one sample lasts, so a window of N samples lasts N times this. */
+  sample_interval_seconds: number;
   rules: AlertRule[];
 }
 
