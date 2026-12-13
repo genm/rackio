@@ -53,6 +53,27 @@ impl Default for Clock {
 #[cfg(test)]
 mod tests {
     use super::Clock;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn system_clock_ms() -> Result<i64, Box<dyn std::error::Error>> {
+        let elapsed = SystemTime::now().duration_since(UNIX_EPOCH)?;
+        Ok(i64::try_from(elapsed.as_millis())?)
+    }
+
+    /// Compares against an independent reader of the system clock. Comparing
+    /// `Clock` only with `wall_now_ms` cannot catch a constant `wall_now_ms`,
+    /// because both sides would change together.
+    #[test]
+    fn wall_now_ms_matches_the_system_clock() -> Result<(), Box<dyn std::error::Error>> {
+        let reference_before = system_clock_ms()?;
+        let observed = super::wall_now_ms();
+        let reference_after = system_clock_ms()?;
+        assert!(
+            (reference_before - 1..=reference_after + 1).contains(&observed),
+            "wall_now_ms() = {observed}, system clock in [{reference_before}, {reference_after}]"
+        );
+        Ok(())
+    }
 
     #[test]
     fn advances_monotonically_from_its_anchor() {
