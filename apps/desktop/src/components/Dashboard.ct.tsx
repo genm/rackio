@@ -607,3 +607,21 @@ test("shows why a tray icon was rejected and keeps the draft", async ({ mount })
   await expect(input).toHaveValue("Studio");
   await expect(studio.getByTestId("tray-label")).toHaveText("S");
 });
+
+test("offers Settings only where a Settings destination exists", async ({ mount }) => {
+  const without = await mount(<Dashboard snapshot={snapshot} />);
+  await expect(without.getByRole("button", { name: "Settings", exact: true })).toHaveCount(0);
+  await without.unmount();
+
+  let opened = 0;
+  const withEntry = await mount(
+    <Dashboard
+      snapshot={snapshot}
+      onOpenSettings={() => {
+        opened += 1;
+      }}
+    />,
+  );
+  await withEntry.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect.poll(() => opened).toBe(1);
+});

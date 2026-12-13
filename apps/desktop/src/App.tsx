@@ -5,7 +5,9 @@ import {
 } from "@tauri-apps/plugin-notification";
 import { useEffect, useRef, useState } from "react";
 
+import { desktopAlertsApi } from "./alerts-api";
 import { Dashboard } from "./components/Dashboard";
+import { SettingsShell } from "./components/SettingsShell";
 import {
   bootstrapSsh,
   createPairingShare as requestPairingShare,
@@ -23,6 +25,7 @@ import {
   loadDesktopPreferences,
   notificationStateFromPreferences,
 } from "./notification-preferences";
+import { DASHBOARD, useView } from "./settings-route";
 import { initialDesktopState } from "./state-model";
 import type {
   DesktopPreferences,
@@ -49,6 +52,7 @@ const DEFAULT_PREFERENCES: DesktopPreferences = {
 };
 
 export default function App() {
+  const [view, navigate] = useView();
   const [snapshot, setSnapshot] = useState<FleetSnapshot>(initialDesktopState.snapshot);
   const [pairing, setPairing] = useState<PairingStatus>(initialDesktopState.pairing);
   const [pairingShare, setPairingShare] = useState<PairingShareState>(
@@ -348,8 +352,23 @@ export default function App() {
     }
   }, [notificationState, snapshot]);
 
+  // Monitoring and notifications live in this component, so switching views
+  // only changes what is rendered: leaving Dashboard for Settings must not
+  // unmount them, or notifications would stop while Settings is open.
+  if (view.kind === "settings") {
+    return (
+      <SettingsShell
+        section={view.section}
+        onNavigate={(section) => navigate({ kind: "settings", section })}
+        onClose={() => navigate(DASHBOARD)}
+        alertsApi={desktopAlertsApi}
+      />
+    );
+  }
+
   return (
     <Dashboard
+      onOpenSettings={() => navigate({ kind: "settings", section: "general" })}
       snapshot={snapshot}
       pairing={pairing}
       pairingShare={pairingShare}

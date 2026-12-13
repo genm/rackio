@@ -153,11 +153,26 @@ struct AlertRuleView {
     severity: rackio_core::NodeState,
     enabled: bool,
     source: rackio_core::AlertRuleSource,
+    /// Whether Rackio ships a rule with this id. A configured rule that is not
+    /// shipped is the operator's own, so resetting it removes it instead of
+    /// restoring a shipped level.
+    shipped: bool,
+}
+
+impl AlertRuleView {
+    fn new(resolved: rackio_core::ResolvedAlertRule, shipped_ids: &[String]) -> Self {
+        let shipped = shipped_ids.contains(&resolved.rule.id);
+        Self {
+            shipped,
+            ..Self::from(resolved)
+        }
+    }
 }
 
 impl From<rackio_core::ResolvedAlertRule> for AlertRuleView {
     fn from(resolved: rackio_core::ResolvedAlertRule) -> Self {
         Self {
+            shipped: false,
             id: resolved.rule.id,
             metric: resolved.rule.metric,
             comparison: resolved.rule.comparison,
@@ -771,11 +786,21 @@ fn alert_entry<'a>(
 
 fn alert_listing(config: &AgentConfig, revision: &str) -> LocalResponse {
     match config.resolved_alert_rules() {
-        Ok(rules) => LocalResponse::success(serde_json::json!({
+        Ok(rules) => {
+            let shipped_ids: Vec<String> = rackio_core::default_alert_rules()
+                .into_iter()
+                .map(|rule| rule.id)
+                .collect();
+            LocalResponse::success(serde_json::json!({
             "revision": revision,
             "alerts_enabled": config.alerts_enabled,
-            "rules": rules.into_iter().map(AlertRuleView::from).collect::<Vec<_>>(),
-        })),
+            "sample_interval_seconds": super::sampling::SAMPLE_INTERVAL.as_secs(),
+            "rules": rules
+                .into_iter()
+                .map(|rule| AlertRuleView::new(rule, &shipped_ids))
+                .collect::<Vec<_>>(),
+            }))
+        }
         Err(error) => LocalResponse::failure(error),
     }
 }
@@ -1417,6 +1442,37 @@ mod tests {
             expected_revision: expected_revision.map(str::to_owned),
             bind_port: port,
         }
+    }
+
+    #[test]
+    fn the_listing_says_which_rules_ship_and_how_long_a_sample_is() {
+        let directory = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
+        let paths = context_paths(directory.path());
+        let (rules, _receiver) = super::watch::channel(Vec::new());
+        let custom = super::handle_alerts(
+            &paths,
+            &rules,
+            None,
+            super::AlertCommand::Set {
+                id: String::from("my-cpu"),
+                metric: Some(String::from("cpu_percent")),
+                comparison: Some(rackio_core::Comparison::GreaterThanOrEqual),
+                threshold: Some(70.0),
+                consecutive_samples: Some(5),
+                severity: Some(rackio_core::NodeState::Warning),
+            },
+        );
+        assert!(custom.ok, "{custom:?}");
+        let data = custom.data.as_ref().unwrap_or_else(|| panic!("{custom:?}"));
+        assert_eq!(data["sample_interval_seconds"], serde_json::json!(2));
+        assert_eq!(
+            rule_named(&custom, "my-cpu").get("shipped"),
+            Some(&serde_json::json!(false))
+        );
+        assert_eq!(
+            rule_named(&custom, "disk-capacity-warning").get("shipped"),
+            Some(&serde_json::json!(true))
+        );
     }
 
     #[test]

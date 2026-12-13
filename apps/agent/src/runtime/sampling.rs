@@ -6,6 +6,11 @@ use rackio_core::{NodeState, SystemCollector};
 use rackio_iroh::NodeRuntime;
 use tokio::sync::watch;
 
+/// How often the sampler collects, and so how long one "consecutive sample" of
+/// an alert rule lasts. Operator surfaces derive a rule's sustained-condition
+/// duration from this rather than assuming a cadence of their own.
+pub(super) const SAMPLE_INTERVAL: Duration = Duration::from_secs(2);
+
 /// The single owner of the published node state and its detail lines.
 ///
 /// Degradation still wins: a machine whose collector, storage or remote
@@ -98,7 +103,7 @@ pub(super) async fn sample_loop(
     let clock = rackio_core::Clock::new();
     let mut alerts = rackio_core::AlertEvaluator::default();
     tokio::time::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL).await;
-    let mut ticker = tokio::time::interval(Duration::from_secs(2));
+    let mut ticker = tokio::time::interval(SAMPLE_INTERVAL);
     let mut pending = Vec::with_capacity(5);
     let mut prune_counter = 0_u16;
     loop {
