@@ -216,53 +216,63 @@ async fn main() -> anyhow::Result<()> {
                     url,
                     ca_certificate,
                 },
-        } => {
-            let relay_url = (url != "direct-only").then_some(url);
-            // A CA passed alongside `direct-only` is forwarded rather than
-            // dropped here, so the daemon refuses it by name. Discarding it
-            // quietly would report success for a pin that was never stored.
-            print_response(
-                request_local(
-                    &paths,
-                    LocalCommand::RelaySet {
-                        relay_url,
-                        ca_certificate,
-                    },
-                )
-                .await?,
-            )?;
-        }
+        } => print_response(request_local(&paths, relay_request(url, ca_certificate)).await?)?,
         Command::ListenPort {
             command: ListenPortCommand::Set { port },
-        } => {
-            let bind_port = if port == "ephemeral" {
-                None
-            } else {
-                Some(port.parse::<u16>().map_err(|_| {
-                    anyhow::anyhow!("listen port must be a number from 1 to 65535, or `ephemeral`")
-                })?)
-            };
-            print_response(request_local(&paths, LocalCommand::BindPortSet { bind_port }).await?)?;
-        }
+        } => print_response(request_local(&paths, listen_port_request(&port)?).await?)?,
         Command::Alerts { command } => {
             let alert = alert_request(command);
-            print_response(request_local(&paths, LocalCommand::Alerts { alert }).await?)?;
-        }
-        Command::AdvertiseAddress { command } => {
-            let command = match command {
-                AdvertiseAddressCommand::Add { address } => {
-                    LocalCommand::AdvertiseAddressAdd { address }
-                }
-                AdvertiseAddressCommand::Remove { address } => {
-                    LocalCommand::AdvertiseAddressRemove { address }
-                }
-                AdvertiseAddressCommand::List => LocalCommand::AdvertiseAddressList,
+            let command = LocalCommand::Alerts {
+                alert,
+                expected_revision: None,
             };
             print_response(request_local(&paths, command).await?)?;
+        }
+        Command::AdvertiseAddress { command } => {
+            print_response(request_local(&paths, advertise_request(command)).await?)?;
         }
         Command::Doctor => print_response(request_local(&paths, LocalCommand::Doctor).await?)?,
     }
     Ok(())
+}
+
+/// A CA passed alongside `direct-only` is forwarded rather than dropped here,
+/// so the daemon refuses it by name. Discarding it quietly would report success
+/// for a pin that was never stored.
+fn relay_request(url: String, ca_certificate: Option<std::path::PathBuf>) -> LocalCommand {
+    LocalCommand::RelaySet {
+        expected_revision: None,
+        relay_url: (url != "direct-only").then_some(url),
+        ca_certificate,
+    }
+}
+
+fn listen_port_request(port: &str) -> anyhow::Result<LocalCommand> {
+    let bind_port = if port == "ephemeral" {
+        None
+    } else {
+        Some(port.parse::<u16>().map_err(|_| {
+            anyhow::anyhow!("listen port must be a number from 1 to 65535, or `ephemeral`")
+        })?)
+    };
+    Ok(LocalCommand::BindPortSet {
+        expected_revision: None,
+        bind_port,
+    })
+}
+
+fn advertise_request(command: AdvertiseAddressCommand) -> LocalCommand {
+    match command {
+        AdvertiseAddressCommand::Add { address } => LocalCommand::AdvertiseAddressAdd {
+            expected_revision: None,
+            address,
+        },
+        AdvertiseAddressCommand::Remove { address } => LocalCommand::AdvertiseAddressRemove {
+            expected_revision: None,
+            address,
+        },
+        AdvertiseAddressCommand::List => LocalCommand::AdvertiseAddressList,
+    }
 }
 
 /// Build the history query for the range the operator asked for. `minute` is

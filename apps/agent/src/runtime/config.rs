@@ -364,6 +364,79 @@ pub(super) fn save_config(paths: &AppPaths, config: &AgentConfig) -> anyhow::Res
     Ok(())
 }
 
+/// Serializes every configuration read-modify-write in this daemon.
+///
+/// The CLI and the desktop both reach the configuration only through the
+/// daemon's local IPC, so one process-wide lock is enough to keep two writers
+/// from loading the same file and then each saving over the other's field.
+static CONFIG_WRITE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// An opaque token for the configuration as it is stored right now.
+///
+/// It is a hash of the file's bytes, so any change to the file — by a command
+/// or by hand — yields a different token, and a file that does not exist yet
+/// has its own. Clients only compare it for equality and hand it back as
+/// `expected_revision`; they must not parse it. It is not stable across daemon
+/// builds, so a revision held over an upgrade reads as stale, which fails safe.
+pub(super) fn config_revision(paths: &AppPaths) -> anyhow::Result<String> {
+    use std::hash::{DefaultHasher, Hasher as _};
+
+    match fs::read(config_path(paths)) {
+        Ok(bytes) => {
+            let mut hasher = DefaultHasher::new();
+            hasher.write(&bytes);
+            Ok(format!("{:016x}", hasher.finish()))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::from("absent")),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Why a configuration update was not stored.
+#[derive(Debug)]
+pub(super) enum ConfigUpdateError {
+    /// The caller edited from a revision that is no longer the stored one.
+    /// Nothing was written; `current` is what the caller should re-read.
+    Conflict { current: String },
+    /// The change itself was refused, for the reason given.
+    Rejected(String),
+    /// The configuration could not be read or written.
+    Storage(anyhow::Error),
+}
+
+/// Load, change, validate and save the configuration as one serialized step.
+///
+/// With `expected_revision`, the change is refused when the stored file is no
+/// longer the one the caller saw, so a stale form cannot silently overwrite a
+/// newer change to the same field. Without it the change applies to whatever is
+/// stored, which keeps every existing CLI command working unchanged; either way
+/// the fields the change does not touch are carried over from the stored file.
+///
+/// `change` returns an error to refuse the change; nothing is saved then. On
+/// success the saved configuration and its new revision are returned.
+pub(super) fn update_config(
+    paths: &AppPaths,
+    expected_revision: Option<&str>,
+    change: impl FnOnce(&mut AgentConfig) -> Result<(), String>,
+) -> Result<(AgentConfig, String), ConfigUpdateError> {
+    // A panic in another writer must not wedge every later change: the file on
+    // disk is replaced atomically, so the lock protects ordering, not data.
+    let _guard = CONFIG_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(expected) = expected_revision {
+        let current = config_revision(paths).map_err(ConfigUpdateError::Storage)?;
+        if current != expected {
+            return Err(ConfigUpdateError::Conflict { current });
+        }
+    }
+    let mut config = load_config(paths).map_err(ConfigUpdateError::Storage)?;
+    change(&mut config).map_err(ConfigUpdateError::Rejected)?;
+    save_config(paths, &config).map_err(ConfigUpdateError::Storage)?;
+    let revision = config_revision(paths).map_err(ConfigUpdateError::Storage)?;
+    Ok((config, revision))
+}
+
 pub(super) fn load_or_create_node_id(path: &Path) -> anyhow::Result<Uuid> {
     match fs::read_to_string(path) {
         Ok(value) => Ok(Uuid::parse_str(value.trim())?),
@@ -393,9 +466,10 @@ mod tests {
     use std::net::SocketAddr;
 
     use super::{
-        AgentConfig, AppPaths, MAX_ADVERTISE_ADDRESSES, PathBuf, add_advertise_address,
-        load_config, parse_advertise_address, remove_advertise_address, save_config,
-        validate_bind_port, validate_relay_ca_certificate, validate_relay_url,
+        AgentConfig, AppPaths, ConfigUpdateError, MAX_ADVERTISE_ADDRESSES, PathBuf,
+        add_advertise_address, config_revision, load_config, parse_advertise_address,
+        remove_advertise_address, save_config, update_config, validate_bind_port,
+        validate_relay_ca_certificate, validate_relay_url,
     };
 
     const RELAY_URL: &str = "https://relay.example.test";
@@ -906,5 +980,116 @@ mod tests {
         };
 
         config.validate().unwrap_or_else(|error| panic!("{error}"));
+    }
+    #[test]
+    fn a_stale_revision_is_refused_and_leaves_the_file_alone() {
+        let root = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
+        let paths = test_paths(root.path());
+        let (_, first) = update_config(&paths, None, |config| {
+            config.bind_port = Some(4000);
+            Ok(())
+        })
+        .unwrap_or_else(|error| panic!("{error:?}"));
+        let (_, second) = update_config(&paths, Some(&first), |config| {
+            config.bind_port = Some(4001);
+            Ok(())
+        })
+        .unwrap_or_else(|error| panic!("{error:?}"));
+        assert_ne!(first, second);
+
+        let stale = update_config(&paths, Some(&first), |config| {
+            config.bind_port = Some(4002);
+            Ok(())
+        });
+        assert!(
+            matches!(&stale, Err(ConfigUpdateError::Conflict { current }) if *current == second),
+            "{stale:?}"
+        );
+        let stored = load_config(&paths).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(stored.bind_port, Some(4001));
+    }
+
+    #[test]
+    fn an_update_without_a_revision_keeps_every_untouched_field() {
+        let root = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
+        let paths = test_paths(root.path());
+        update_config(&paths, None, |config| {
+            config.advertise_addresses = vec![address("203.0.113.7:4000")];
+            config.alerts_enabled = false;
+            Ok(())
+        })
+        .unwrap_or_else(|error| panic!("{error:?}"));
+        update_config(&paths, None, |config| {
+            config.bind_port = Some(4000);
+            Ok(())
+        })
+        .unwrap_or_else(|error| panic!("{error:?}"));
+        let stored = load_config(&paths).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(stored.bind_port, Some(4000));
+        assert_eq!(
+            stored.advertise_addresses,
+            vec![address("203.0.113.7:4000")]
+        );
+        assert!(!stored.alerts_enabled);
+    }
+
+    #[test]
+    fn a_refused_change_writes_nothing_and_keeps_the_revision() {
+        let root = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
+        let paths = test_paths(root.path());
+        write_config(&paths, "{\"relay_url\":null}");
+        let before = config_revision(&paths).unwrap_or_else(|error| panic!("{error}"));
+        let refused = update_config(&paths, Some(&before), |config| {
+            config.bind_port = Some(1);
+            Err(String::from("no"))
+        });
+        assert!(matches!(refused, Err(ConfigUpdateError::Rejected(_))));
+        assert_eq!(
+            config_revision(&paths).unwrap_or_else(|error| panic!("{error}")),
+            before
+        );
+    }
+
+    #[test]
+    fn a_missing_file_has_its_own_revision_and_a_hand_edit_changes_it() {
+        let root = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
+        let paths = test_paths(root.path());
+        assert_eq!(
+            config_revision(&paths).unwrap_or_else(|error| panic!("{error}")),
+            "absent"
+        );
+        write_config(&paths, "{\"relay_url\":null}");
+        let first = config_revision(&paths).unwrap_or_else(|error| panic!("{error}"));
+        write_config(&paths, "{\"relay_url\":null,\"bind_port\":9}");
+        assert_ne!(
+            first,
+            config_revision(&paths).unwrap_or_else(|error| panic!("{error}"))
+        );
+    }
+
+    #[test]
+    fn concurrent_updates_to_different_fields_both_survive() {
+        let root = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
+        let paths = std::sync::Arc::new(test_paths(root.path()));
+        let mut threads = Vec::new();
+        for offset in 0..8u16 {
+            let paths = std::sync::Arc::clone(&paths);
+            threads.push(std::thread::spawn(move || {
+                update_config(&paths, None, |config| {
+                    if offset % 2 == 0 {
+                        config.bind_port = Some(5000 + offset);
+                    } else {
+                        config.alerts_enabled = false;
+                    }
+                    Ok(())
+                })
+            }));
+        }
+        for thread in threads {
+            assert!(thread.join().is_ok_and(|result| result.is_ok()));
+        }
+        let stored = load_config(&paths).unwrap_or_else(|error| panic!("{error}"));
+        assert!(!stored.alerts_enabled);
+        assert!(stored.bind_port.is_some());
     }
 }

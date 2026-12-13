@@ -209,6 +209,8 @@ export interface AlertRule {
 
 /** The daemon's read-back after listing or changing this machine's rules. */
 export interface AlertListing {
+  /** The configuration revision this listing was read at; send it back as `expectedRevision`. */
+  revision: string;
   alerts_enabled: boolean;
   rules: AlertRule[];
 }
@@ -221,6 +223,8 @@ export interface AlertRuleEdit {
   threshold?: number;
   consecutiveSamples?: number;
   severity?: AlertSeverity;
+  /** The revision the form was loaded from; a stale one is refused as a conflict. */
+  expectedRevision?: string;
 }
 
 export type Appearance = "system" | "light" | "dark";
@@ -239,3 +243,40 @@ export interface DesktopPreferencesView extends DesktopPreferences {
   /** False until preferences have been written once; legacy values migrate only then. */
   persisted: boolean;
 }
+
+/** A network value as the daemon stores it, or as its running endpoint was bound with it. */
+export interface NetworkValues {
+  relay_url: string | null;
+  relay_ca_certificate: string | null;
+  bind_port: number | null;
+  advertise_addresses: string[];
+}
+
+export type NetworkField = keyof NetworkValues;
+
+/**
+ * The daemon's network settings read model.
+ *
+ * `saved` is what a restart will use; `effective` is what the running
+ * endpoint is using now. They differ for every field in `pending_restart`, so
+ * a form must not present a saved value as already in effect.
+ */
+export interface NetworkSettings {
+  /** Opaque; send it back as `expectedRevision` when saving from this read. */
+  revision: string;
+  restart_required: boolean;
+  network: {
+    saved: NetworkValues;
+    effective: NetworkValues;
+    pending_restart: NetworkField[];
+  };
+}
+
+/**
+ * Why a settings request did not complete. Each state needs a different
+ * message and a different next step; see `describeSettingsFailure`.
+ */
+export type SettingsFailure =
+  | { state: "conflict"; message: string; currentRevision: string | null }
+  | { state: "saved_not_applied"; message: string; revision: string | null }
+  | { state: "rejected" | "denied" | "unavailable" | "uncertain"; message: string };

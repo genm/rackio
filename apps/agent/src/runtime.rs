@@ -22,7 +22,7 @@ use crate::remote::RemoteFleet;
 use config::{
     AgentConfig, config_path, create_directories, init_logging, load_config, load_or_create_node_id,
 };
-use local_ipc::{LocalContext, run_local_server};
+use local_ipc::{EffectiveNetwork, LocalContext, run_local_server};
 use sampling::sample_loop;
 
 pub use config::{AppPaths, app_paths};
@@ -147,6 +147,9 @@ pub async fn run_daemon(paths: AppPaths) -> anyhow::Result<()> {
     // machine misbehave, so `rackio alerts` applies them to the running sampler
     // instead of asking for a restart that would blind every paired viewer.
     let (alert_rules_tx, alert_rules_rx) = watch::channel(alert_rules);
+    // Remember what the endpoint was bound with, so a later stored change can
+    // be told apart from one the running daemon already has.
+    let effective_network = EffectiveNetwork::from_config(&config);
     let mut sampler = tokio::spawn(sample_loop(
         Arc::clone(&runtime),
         collector,
@@ -161,6 +164,7 @@ pub async fn run_daemon(paths: AppPaths) -> anyhow::Result<()> {
         runtime,
         remote_fleet,
         alert_rules_tx,
+        effective_network,
     )));
 
     // Polling a `JoinHandle` that already resolved panics, so remember whether

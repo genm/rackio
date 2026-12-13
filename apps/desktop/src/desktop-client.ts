@@ -2,6 +2,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 
 import type {
   AlertListing,
+  NetworkSettings,
   AlertRuleEdit,
   DesktopPreferences,
   DesktopPreferencesView,
@@ -85,17 +86,86 @@ export function setAlertRule(edit: AlertRuleEdit): Promise<AlertListing> {
   return invoke<AlertListing>("alerts_set", { edit });
 }
 
-export function setAlertRuleEnabled(id: string, enabled: boolean): Promise<AlertListing> {
-  return invoke<AlertListing>("alerts_rule_enabled", { id, enabled });
+export function setAlertRuleEnabled(
+  id: string,
+  enabled: boolean,
+  expectedRevision?: string,
+): Promise<AlertListing> {
+  return invoke<AlertListing>("alerts_rule_enabled", {
+    id,
+    enabled,
+    expectedRevision: expectedRevision ?? null,
+  });
 }
 
 /** Restore one rule's shipped levels, or every rule's when `id` is omitted. */
-export function resetAlerts(id?: string): Promise<AlertListing> {
-  return invoke<AlertListing>("alerts_reset", { id: id ?? null });
+export function resetAlerts(id?: string, expectedRevision?: string): Promise<AlertListing> {
+  return invoke<AlertListing>("alerts_reset", {
+    id: id ?? null,
+    expectedRevision: expectedRevision ?? null,
+  });
 }
 
-export function setAlertsEnabled(enabled: boolean): Promise<AlertListing> {
-  return invoke<AlertListing>("alerts_set_enabled", { enabled });
+export function setAlertsEnabled(
+  enabled: boolean,
+  expectedRevision?: string,
+): Promise<AlertListing> {
+  return invoke<AlertListing>("alerts_set_enabled", {
+    enabled,
+    expectedRevision: expectedRevision ?? null,
+  });
+}
+
+/**
+ * The stored network settings beside the values the running endpoint uses.
+ * Rejects with a `SettingsFailure`.
+ */
+export function fetchNetworkSettings(): Promise<NetworkSettings> {
+  return invoke<NetworkSettings>("settings_get");
+}
+
+/** `null` clears the relay (direct-only); a CA path only applies together with a relay. */
+export function setRelay(
+  relayUrl: string | null,
+  caCertificate: string | null,
+  expectedRevision?: string,
+): Promise<NetworkSettings> {
+  return invoke<NetworkSettings>("network_set_relay", {
+    relayUrl,
+    caCertificate,
+    expectedRevision: expectedRevision ?? null,
+  });
+}
+
+/** `null` returns to an ephemeral port, which changes on every daemon restart. */
+export function setListenPort(
+  port: number | null,
+  expectedRevision?: string,
+): Promise<NetworkSettings> {
+  return invoke<NetworkSettings>("network_set_listen_port", {
+    port,
+    expectedRevision: expectedRevision ?? null,
+  });
+}
+
+export function addAdvertiseAddress(
+  address: string,
+  expectedRevision?: string,
+): Promise<NetworkSettings> {
+  return invoke<NetworkSettings>("network_add_advertise_address", {
+    address,
+    expectedRevision: expectedRevision ?? null,
+  });
+}
+
+export function removeAdvertiseAddress(
+  address: string,
+  expectedRevision?: string,
+): Promise<NetworkSettings> {
+  return invoke<NetworkSettings>("network_remove_advertise_address", {
+    address,
+    expectedRevision: expectedRevision ?? null,
+  });
 }
 
 export function fetchDesktopPreferences(): Promise<DesktopPreferencesView> {
