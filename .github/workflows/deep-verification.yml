@@ -99,7 +99,7 @@ jobs:
       # itself is pinned two steps below), so a nightly regression cannot land
       # as an unexplained fuzz failure (#117). Bump deliberately; there is no
       # automated update for this pin.
-      FUZZ_NIGHTLY_CHANNEL: nightly-2026-08-01
+      FUZZ_NIGHTLY_CHANNEL: nightly-2026-10-15
     strategy:
       fail-fast: false
       matrix:
