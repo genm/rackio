@@ -173,6 +173,30 @@ sudo systemctl restart rackio.service
 not make the relay an identity authority and does not make a relayed path
 direct.
 
+### Manage connectivity from the desktop
+
+In **Settings → Network**, select **Explicit self-hosted relay**, enter your
+HTTPS URL (no credentials, query or fragment) and, for an internal CA, its
+absolute certificate path on the agent machine. Select **Save policy** to
+save both together. The daemon validates the file under its own account. A
+pinned CA replaces public roots. Saving **Direct only** removes both values.
+No reachability test, address discovery or agent restart runs on save.
+
+Under **Advertised addresses**, add up to eight literal IP and UDP port
+pairs (e.g. `203.0.113.7:4000` or `[2001:db8::1]:4000`). Changes apply to
+new pairing bundles immediately but require an agent restart to change
+the bound endpoint. Existing viewers can retain old addresses.
+
+If a save conflicts or its result is unknown, choose **Reload settings** and
+compare your draft with the last saved values before retrying. Restart the
+agent separately through the installed service manager (or restart your
+foreground daemon), then **Refresh from agent**. Use **Settings → Advanced**
+to compare reported paths, machine states and round-trip times, not as proof
+of reachability. **Refresh diagnostics** rereads network restart status; the
+fleet continues to refresh independently. **Copy redacted diagnostics** copies
+only the local connection and restart status and aggregate machine, state
+and path counts, never identifying values or raw readings.
+
 ### Reach a relay signed by an internal certificate authority
 
 The command above expects the relay to present a publicly trusted TLS
@@ -231,7 +255,11 @@ By default an agent listens on an ephemeral UDP port, which the OS reassigns on
 every restart. Viewers hold the direct addresses they were paired on, so a
 restarted machine that moves to another port is unreachable to them until it is
 paired again. On any machine other operators monitor over a direct path,
-configure a fixed listen port:
+configure a fixed listen port. In the desktop, Settings → Network saves the
+UDP listen-port policy enabled by local agent access and shows the saved and
+running settings separately. It does not restart the agent or run a connection
+test. Restart the agent separately, then select **Refresh from agent** to verify
+the running setting. On a headless machine, use the CLI:
 
 ```sh
 sudo rackio listen-port set 7777

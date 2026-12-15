@@ -6,9 +6,11 @@ import App from "./App";
 import {
   fetchDesktopPreferences,
   fetchFleetSnapshot,
+  fetchNetworkSettings,
   saveDesktopPreferences,
+  setListenPort,
 } from "./desktop-client";
-import type { DesktopPreferencesView } from "./types";
+import type { DesktopPreferencesView, NetworkSettings } from "./types";
 
 vi.mock("@tauri-apps/plugin-notification", () => ({
   isPermissionGranted: vi.fn(),
@@ -20,7 +22,9 @@ vi.mock("./desktop-client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./desktop-client")>()),
   fetchDesktopPreferences: vi.fn(),
   fetchFleetSnapshot: vi.fn(),
+  fetchNetworkSettings: vi.fn(),
   saveDesktopPreferences: vi.fn(),
+  setListenPort: vi.fn(),
 }));
 
 function saved(overrides: Partial<DesktopPreferencesView> = {}): DesktopPreferencesView {
@@ -160,4 +164,90 @@ describe("real capabilities in Settings", () => {
     expect(await screen.findByText("Unavailable", { exact: true })).toBeVisible();
     expect(screen.getByText("rackio doctor")).toBeVisible();
   });
+});
+
+function listenSettings(
+  revision: string,
+  stored: number | null,
+  running: number | null,
+): NetworkSettings {
+  const policy = { relay_url: null, relay_ca_certificate: null, advertise_addresses: [] };
+  return {
+    revision,
+    restart_required: stored !== running,
+    network: {
+      saved: { ...policy, bind_port: stored },
+      effective: { ...policy, bind_port: running },
+      pending_restart: stored === running ? [] : ["bind_port"],
+    },
+  };
+}
+
+describe("Network listen port", () => {
+  beforeEach(() => {
+    window.location.hash = "#/settings/network";
+    vi.mocked(fetchDesktopPreferences).mockResolvedValue(saved());
+  });
+
+  it("requires an explicit save and reads running state after a restart", async () => {
+    vi.mocked(fetchNetworkSettings)
+      .mockResolvedValueOnce(listenSettings("r1", null, null))
+      .mockResolvedValueOnce(listenSettings("r2", 47123, 47123));
+    vi.mocked(setListenPort)
+      .mockResolvedValueOnce(listenSettings("r2", 47123, null))
+      .mockResolvedValueOnce(listenSettings("r3", null, 47123));
+    render(<App />);
+    const assignment = await screen.findByRole("combobox", { name: "Port assignment" });
+    const savePort = screen.getByRole("button", { name: "Save port" });
+    expect(savePort).toBeDisabled();
+    expect(setListenPort).not.toHaveBeenCalled();
+    fireEvent.change(assignment, { target: { value: "fixed" } });
+    const field = screen.getByRole("textbox", { name: "Fixed port" });
+    fireEvent.change(field, { target: { value: "65536" } });
+    expect(field).toHaveAttribute("aria-invalid", "true");
+    expect(savePort).toBeDisabled();
+    fireEvent.change(field, { target: { value: "47123" } });
+    expect(setListenPort).not.toHaveBeenCalled();
+    fireEvent.click(savePort);
+    expect(await screen.findByText(/Saved: agent restart required/)).toBeVisible();
+    expect(screen.getByText("Automatically assigned")).toBeVisible();
+    expect(setListenPort).toHaveBeenLastCalledWith(47123, "r1");
+
+    fireEvent.click(screen.getByRole("button", { name: "Refresh from agent" }));
+    await waitFor(() => expect(screen.queryByText(/Saved: agent restart required/)).toBeNull());
+    expect(screen.getAllByText("47123")).toHaveLength(2);
+    fireEvent.change(assignment, { target: { value: "automatic" } });
+    fireEvent.click(savePort);
+    expect(await screen.findByText(/Saved: agent restart required/)).toBeVisible();
+    expect(setListenPort).toHaveBeenLastCalledWith(null, "r2");
+  });
+
+  it.each(["conflict", "uncertain"] as const)(
+    "keeps the draft and requires readback after %s",
+    async (state) => {
+      vi.mocked(fetchNetworkSettings)
+        .mockResolvedValueOnce(listenSettings("before", 44000, 44000))
+        .mockResolvedValueOnce(listenSettings("fresh", 45000, 44000));
+      vi.mocked(setListenPort)
+        .mockRejectedValueOnce({ state, message: "Synthetic save could not be confirmed" })
+        .mockResolvedValueOnce(listenSettings("after", 46000, 44000));
+      render(<App />);
+      const field = await screen.findByRole("textbox", { name: "Fixed port" });
+      const savePort = screen.getByRole("button", { name: "Save port" });
+      fireEvent.change(field, { target: { value: "46000" } });
+      fireEvent.click(savePort);
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "Synthetic save could not be confirmed",
+      );
+      expect(savePort).toBeDisabled();
+      expect(screen.getByText("Last read running setting")).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "Reload settings" }));
+      await waitFor(() => expect(savePort).toBeEnabled());
+      expect(field).toHaveValue("46000");
+      expect(screen.getByText("45000")).toBeVisible();
+      fireEvent.click(savePort);
+      expect(await screen.findByText("46000")).toBeVisible();
+      expect(setListenPort).toHaveBeenLastCalledWith(46000, "fresh");
+    },
+  );
 });

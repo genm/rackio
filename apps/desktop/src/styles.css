@@ -1510,6 +1510,37 @@ h2 {
   margin: 0;
 }
 
+.network-port-fields {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+  border: 1px solid #202b25;
+  border-radius: 8px;
+  padding: 12px;
+  margin: 0;
+}
+
+.network-port-fields label {
+  display: grid;
+  gap: 6px;
+  color: #a3b3a8;
+  font-size: 13px;
+}
+
+.network-port-fields input,
+.network-port-fields select {
+  color: #cbd7d0;
+  background: #101612;
+  border: 1px solid #384b40;
+  border-radius: 4px;
+  font: inherit;
+  padding: 6px 8px;
+}
+
+.network-port-fields input[aria-invalid="true"] {
+  border-color: #ff9a93;
+}
+
 .settings-unavailable {
   display: grid;
   gap: 10px;
@@ -1539,4 +1570,39 @@ h2 {
     grid-auto-flow: column;
     overflow-x: auto;
   }
+}
+
+.network-port-fields,
+.network-port-fields label,
+.network-port-fields input,
+.network-port-fields select,
+.settings-diagnostics dd,
+.saved-address {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.network-port-fields label,
+.network-port-fields input {
+  width: 100%;
+  box-sizing: border-box;
+}
+.saved-address {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.network-actions {
+  position: sticky;
+  bottom: 0;
+  background: #101612;
+  border-top: 1px solid #384b40;
+  padding: 8px;
+}
+.settings-diagnostics dt {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }

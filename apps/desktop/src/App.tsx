@@ -9,16 +9,21 @@ import { desktopAlertsApi } from "./alerts-api";
 import { Dashboard } from "./components/Dashboard";
 import { SettingsShell } from "./components/SettingsShell";
 import {
+  addAdvertiseAddress,
+  removeAdvertiseAddress,
+  setRelay,
   bootstrapSsh,
   createPairingShare as requestPairingShare,
   fetchDesktopPreferences,
   fetchFleetSnapshot,
   fetchMachineHistory,
+  fetchNetworkSettings,
   importPairingBundle,
   inspectSshHost as fetchSshHostIdentity,
   migrateLegacyPreferences,
   saveDesktopPreferences,
   setTrayIcon,
+  setListenPort,
 } from "./desktop-client";
 import { machineNotificationTransitions } from "./notification-policy";
 import {
@@ -43,6 +48,14 @@ import type {
   SshBootstrapStatus,
   SshTarget,
 } from "./types";
+
+const networkSettingsApi = {
+  read: fetchNetworkSettings,
+  savePort: setListenPort,
+  setRelay,
+  addAdvertiseAddress,
+  removeAdvertiseAddress,
+};
 
 export default function App() {
   const [view, navigate] = useView();
@@ -348,6 +361,7 @@ export default function App() {
         onNavigate={(section) => navigate({ kind: "settings", section })}
         onClose={() => navigate(DASHBOARD)}
         alertsApi={desktopAlertsApi}
+        networkApi={networkSettingsApi}
         snapshot={snapshot}
         pairingControls={pairingControls}
         notifications={{
