@@ -25,7 +25,7 @@ test("Network does not invent an automatic setting while the local agent is down
   await expect(component.getByRole("button", { name: "Save port" })).toHaveCount(0);
   await expect(component.getByText("Automatically assigned")).toHaveCount(0);
   await expect(component.getByRole("note")).toContainText(
-    "Relay and advertised-address changes are still CLI-only",
+    "Network settings require a working local agent",
   );
 });
 
@@ -60,4 +60,28 @@ test("shows notification settings in General without exposing a fake login toggl
   await expect(general.getByLabel("Notify at")).toHaveValue("critical");
   await expect(general.getByRole("note")).toContainText("Launch at login and appearance");
   await expect(general.getByRole("switch")).toHaveCount(0);
+});
+
+test("edits policy, addresses and port without claiming an implicit restart", async ({
+  mount,
+  page,
+}) => {
+  await page.setViewportSize({ width: 730, height: 600 });
+  const panel = await mount(<SettingsShellFixture start="network" online />);
+  await panel.getByLabel("Connection mode").selectOption("relay");
+  await panel.getByLabel("Relay URL").fill("https://relay.example.test");
+  await panel.getByLabel("Pinned CA file (optional)").fill("/etc/rackio/ca.pem");
+  await panel.getByRole("button", { name: "Save policy" }).click();
+  await expect(panel.getByText(/Connection policy saved/)).toBeVisible();
+  await panel.getByLabel("IP address and UDP port").fill("[2001:db8::1]:4000");
+  await panel.getByRole("button", { name: "Add address" }).click();
+  await expect(panel.getByText(/Address added/)).toBeVisible();
+  await panel.getByLabel("Port assignment").selectOption("fixed");
+  await panel.getByLabel("Fixed port").fill("41000");
+  await panel.getByRole("button", { name: "Save port" }).click();
+  await expect(panel.getByText("41000", { exact: true })).toBeVisible();
+  await panel.getByRole("button", { name: "Remove [2001:db8::1]:4000" }).click();
+  await expect(panel.getByText(/Address removed/)).toBeVisible();
+  await panel.getByRole("button", { name: "Advanced" }).click();
+  await expect(panel.getByText("required", { exact: true })).toBeVisible();
 });

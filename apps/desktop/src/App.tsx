@@ -9,6 +9,9 @@ import { desktopAlertsApi } from "./alerts-api";
 import { Dashboard } from "./components/Dashboard";
 import { SettingsShell } from "./components/SettingsShell";
 import {
+  addAdvertiseAddress,
+  removeAdvertiseAddress,
+  setRelay,
   bootstrapSsh,
   createPairingShare as requestPairingShare,
   fetchDesktopPreferences,
@@ -46,7 +49,13 @@ import type {
   SshTarget,
 } from "./types";
 
-const networkSettingsApi = { read: fetchNetworkSettings, savePort: setListenPort };
+const networkSettingsApi = {
+  read: fetchNetworkSettings,
+  savePort: setListenPort,
+  setRelay,
+  addAdvertiseAddress,
+  removeAdvertiseAddress,
+};
 
 export default function App() {
   const [view, navigate] = useView();

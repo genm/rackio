@@ -1571,3 +1571,38 @@ h2 {
     overflow-x: auto;
   }
 }
+
+.network-port-fields,
+.network-port-fields label,
+.network-port-fields input,
+.network-port-fields select,
+.settings-diagnostics dd,
+.saved-address {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.network-port-fields label,
+.network-port-fields input {
+  width: 100%;
+  box-sizing: border-box;
+}
+.saved-address {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.network-actions {
+  position: sticky;
+  bottom: 0;
+  background: #101612;
+  border-top: 1px solid #384b40;
+  padding: 8px;
+}
+.settings-diagnostics dt {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

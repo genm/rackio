@@ -1,3 +1,4 @@
+import { AdvancedSettings } from "./AdvancedSettings";
 import { type ComponentProps, useEffect, useRef } from "react";
 
 import type { AlertsApi } from "../alerts-api";
@@ -142,18 +143,7 @@ export function SettingsShell({
           ) : section === "machines" ? (
             <MachinesSettings snapshot={snapshot} pairing={pairingControls} />
           ) : section === "advanced" ? (
-            <div className="settings-content">
-              <dl className="settings-diagnostics">
-                <div>
-                  <dt>Local agent</dt>
-                  <dd>{snapshot.daemon === "connected" ? "Connected" : "Unavailable"}</dd>
-                </div>
-              </dl>
-              <div className="settings-unavailable" role="note">
-                <p>For more diagnostics, run this on the machine:</p>
-                <code>rackio doctor</code>
-              </div>
-            </div>
+            <AdvancedSettings api={networkApi} snapshot={snapshot} />
           ) : (
             <NetworkSettings api={networkApi} />
           )}
