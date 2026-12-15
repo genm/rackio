@@ -35,7 +35,12 @@ viewer_wan_address="192.0.2.6"
 # the mapped address, and the reason both sides pin a port here.
 listen_port="41641"
 
-lab_scenario_begin "cone_nat_hole_punch" "wan_direct"
+scenario="${1:-cone_nat_hole_punch}"
+case "$scenario" in
+cone_nat_hole_punch | relay_address_change) ;;
+*) lab_die "unknown cone NAT scenario" ;;
+esac
+lab_scenario_begin "$scenario" "wan_direct"
 trap 'lab_scenario_finish' EXIT
 
 lab_observe topology "$(jq -n \
@@ -159,6 +164,34 @@ punch_started_ms="$(lab_now_ms)"
 lab_wait_for_path_of "$viewer" "$endpoint_id" "wan_direct" 150
 punch_ms=$(($(lab_now_ms) - punch_started_ms))
 
+if [[ "$scenario" == relay_address_change ]]; then
+  # The paired address must be stale, not an alternate route to a machine
+  # that still listens on the old port. Never touch the viewer's registry.
+  lab_settle_path_events
+  previous="$(lab_remote_field_of "$viewer" "$endpoint_id" 'latest.sequence')"
+  old="$monitored_wan_address:$listen_port"
+  new_port=41651
+  new="$monitored_wan_address:$new_port"
+  lab_rackio "$monitored" advertise-address remove "$old" | jq -e '.ok' >/dev/null
+  lab_rackio "$monitored" listen-port set "$new_port" | jq -e '.ok' >/dev/null
+  lab_rackio "$monitored" advertise-address add "$new" | jq -e '.ok' >/dev/null
+  lab_daemon_stop "$monitored"
+  lab_daemon_start "$monitored"
+  lab_wait_for_command "monitored daemon on a new port" lab_rackio "$monitored" status
+  restarted="$(lab_now_ms)"
+  lab_assert_true "new_listener" "the old port no longer appears in the monitored endpoint" \
+    "$(lab_rackio "$monitored" status | jq -r --argjson port "$new_port" --arg new "$new" --arg old "$old" \
+      '.data.bind_port == $port and (.data.direct_addresses | index($new) != null and index($old) == null)')"
+  lab_wait_for_sequence_beyond_of "$viewer" "$endpoint_id" "$previous" 80
+  sample_ms=$(($(lab_now_ms) - restarted))
+  lab_wait_for_path_of "$viewer" "$endpoint_id" "wan_direct" 80
+  direct_ms=$(($(lab_now_ms) - restarted))
+  lab_observe reconnect "$(jq -n --arg old "$old" --arg new "$new" \
+    --argjson sample "$sample_ms" --argjson direct "$direct_ms" \
+    '{applicable: true, old: $old, new: $new, fresh_sample_ms: $sample, direct_ms: $direct,
+      measured_from: "local IPC accepts commands on the restarted monitored machine"}')"
+fi
+
 # A path that appears for one reading and collapses back to the relay is not a
 # path. Sample it across another half minute to show it held.
 held_paths="$(lab_sample_path_of "$viewer" "$endpoint_id" 15 2)"
@@ -173,15 +206,17 @@ relay_mode="$(lab_relay_mode "$viewer")"
 events="$(lab_observe_path_events "$viewer")"
 relay_after="$(lab_relay_byte_counters)"
 packet_loss="$(lab_packet_loss "$viewer" "$monitored_wan_address")"
-capture="$(lab_capture_finish "cone_nat_hole_punch" \
+capture="$(lab_capture_finish "$scenario" \
   "$monitored_wan_address" "$viewer_wan_address" "$LAB_RELAY_ADDRESS")"
 
 lab_observe_string selected_path "$selected_path"
 lab_observe rtt_ms "$([[ "$rtt_ms" == "null" ]] && echo null || echo "$rtt_ms")"
 lab_observe_string state "$state"
 lab_observe_string endpoint_id "$endpoint_id"
-lab_observe reconnect "$(jq -n '{applicable: false,
+if [[ "$scenario" == cone_nat_hole_punch ]]; then
+  lab_observe reconnect "$(jq -n '{applicable: false,
   note: "nothing restarts or re-pairs after the session is established; the path change measured here happens inside one session"}')"
+fi
 lab_observe packet_loss "$packet_loss"
 lab_observe hole_punch "$(jq -n \
   --arg first "$first_observed_path" --argjson elapsed_ms "$punch_ms" \
@@ -235,4 +270,8 @@ lab_assert_true "the_punched_flow_is_on_the_wire" \
 lab_assert_relayed_never_reported_as_direct \
   "$selected_path" "$relay_url" "$relay_mode" "$capture" "$events" "$LAB_RELAY_URL"
 
+if [[ "$scenario" == relay_address_change ]]; then
+  lab_assert_true "new_address_persisted" "viewer learned the new port without re-pairing" \
+    "$(lab_registry "$viewer" "length == 1 and (.[\"$endpoint_id\"].direct_addresses | index(\"$new\") != null)")"
+fi
 lab_scenario_complete

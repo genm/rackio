@@ -246,6 +246,15 @@ measurement previously found nothing in 240 seconds. The second
 is that the outbound migration passes through a transient `Unknown` path, which
 is still the case and is listed as a finding below.
 
+### `relay_address_change`
+
+Uses the cone NAT topology below. After pairing once and establishing a direct
+session, change the monitored port and its advertised address from 41641 to
+41651, then restart only the monitored daemon. The viewer must receive a fresh
+sample, return to a stable direct path and persist the new address first for
+the same endpoint. The report times recovery from IPC readiness. This tests
+relay-assisted discovery without assuming the first sample travels by relay.
+
 ### `cone_nat_hole_punch`
 
 `lan-d-monitored` and `lan-e-viewer` sit behind cone NATs with **no port forward
