@@ -159,6 +159,12 @@ async fn monitor_session(
             }
             _ = state_refresh.tick() => {
                 refresh_remote_state(&client, record, &snapshots).await?;
+                // A relayed handshake can finish before hole punching. Learn
+                // the authenticated peer's settled route, including direct
+                // port changes that do not change the reported path class.
+                // This viewer-owned tick bounds writes; unchanged address
+                // lists and relay-only sessions do not write the registry.
+                refresh_direct_addresses(&client, record, registry);
                 continue;
             }
         };

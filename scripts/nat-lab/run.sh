@@ -28,6 +28,7 @@ scenario_ids=(
   udp_blocked
   path_migration
   cone_nat_hole_punch
+  relay_address_change
   direct_only_isolation
 )
 scenario_script() {
@@ -39,7 +40,7 @@ scenario_script() {
   relay_outage) echo "$lab_dir/scenarios/relay-outage.sh" ;;
   udp_blocked) echo "$lab_dir/scenarios/udp-blocked.sh" ;;
   path_migration) echo "$lab_dir/scenarios/path-migration.sh" ;;
-  cone_nat_hole_punch) echo "$lab_dir/scenarios/cone-nat-hole-punch.sh" ;;
+  cone_nat_hole_punch | relay_address_change) echo "$lab_dir/scenarios/cone-nat-hole-punch.sh" ;;
   direct_only_isolation) echo "$lab_dir/scenarios/direct-only-isolation.sh" ;;
   *) return 1 ;;
   esac
@@ -99,7 +100,7 @@ for id in "${requested[@]}"; do
   # a direct-only scenario leaves the relay serving nobody.
   lab_relay_render_config
   lab_up
-  if bash "$(scenario_script "$id")"; then
+  if bash "$(scenario_script "$id")" "$id"; then
     passed+=("$id")
   else
     failed+=("$id")
