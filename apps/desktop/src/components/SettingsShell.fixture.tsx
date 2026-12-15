@@ -10,6 +10,17 @@ export function SettingsShellFixture({ start = "general" }: { start?: SettingsSe
   const [section, setSection] = useState<SettingsSection>(start);
   const [closed, setClosed] = useState(false);
   const api = useMemo(() => fakeApi("ok"), []);
+  const network = useMemo(
+    () => ({
+      read: async () => {
+        throw { state: "unavailable", message: "Fixture agent is stopped" };
+      },
+      savePort: async () => {
+        throw new Error("The unavailable fixture must not save");
+      },
+    }),
+    [],
+  );
   if (closed) return <p>dashboard</p>;
   return (
     <SettingsShell
@@ -17,6 +28,7 @@ export function SettingsShellFixture({ start = "general" }: { start?: SettingsSe
       onNavigate={setSection}
       onClose={() => setClosed(true)}
       alertsApi={api}
+      networkApi={network}
       snapshot={initialDesktopState.snapshot}
       pairingControls={{
         pairing: initialDesktopState.pairing,

@@ -15,14 +15,18 @@ test("lists every section and marks the current one", async ({ mount }) => {
   await expect(nav.getByRole("button", { name: "Alerts" })).not.toHaveAttribute("aria-current");
 });
 
-test("a section without a page says so and names the working alternative", async ({ mount }) => {
+test("Network does not invent an automatic setting while the local agent is down", async ({
+  mount,
+}) => {
   const component = await mount(<SettingsShellFixture start="network" />);
   await expect(component.getByRole("heading", { name: "Network" })).toBeVisible();
-  await expect(component.getByRole("note")).toContainText("cannot be changed here yet");
-  await expect(component.getByText("rackio listen-port set 47123")).toBeVisible();
-  // No control that does nothing is rendered for an unbuilt section.
-  await expect(component.getByRole("textbox")).toHaveCount(0);
-  await expect(component.getByRole("checkbox")).toHaveCount(0);
+  await expect(component.getByRole("alert")).toContainText("Fixture agent is stopped");
+  await expect(component.getByRole("button", { name: "Reload settings" })).toBeEnabled();
+  await expect(component.getByRole("button", { name: "Save port" })).toHaveCount(0);
+  await expect(component.getByText("Automatically assigned")).toHaveCount(0);
+  await expect(component.getByRole("note")).toContainText(
+    "Relay and advertised-address changes are still CLI-only",
+  );
 });
 
 test("opens the Alerts editor and keeps navigation usable from the keyboard", async ({

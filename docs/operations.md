@@ -231,7 +231,11 @@ By default an agent listens on an ephemeral UDP port, which the OS reassigns on
 every restart. Viewers hold the direct addresses they were paired on, so a
 restarted machine that moves to another port is unreachable to them until it is
 paired again. On any machine other operators monitor over a direct path,
-configure a fixed listen port:
+configure a fixed listen port. In the desktop, Settings → Network saves the
+UDP listen-port policy enabled by local agent access and shows the saved and
+running settings separately. It does not restart the agent or run a connection
+test. Restart the agent separately, then select **Refresh from agent** to verify
+the running setting. On a headless machine, use the CLI:
 
 ```sh
 sudo rackio listen-port set 7777

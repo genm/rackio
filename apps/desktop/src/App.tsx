@@ -14,11 +14,13 @@ import {
   fetchDesktopPreferences,
   fetchFleetSnapshot,
   fetchMachineHistory,
+  fetchNetworkSettings,
   importPairingBundle,
   inspectSshHost as fetchSshHostIdentity,
   migrateLegacyPreferences,
   saveDesktopPreferences,
   setTrayIcon,
+  setListenPort,
 } from "./desktop-client";
 import { machineNotificationTransitions } from "./notification-policy";
 import {
@@ -43,6 +45,8 @@ import type {
   SshBootstrapStatus,
   SshTarget,
 } from "./types";
+
+const networkSettingsApi = { read: fetchNetworkSettings, savePort: setListenPort };
 
 export default function App() {
   const [view, navigate] = useView();
@@ -348,6 +352,7 @@ export default function App() {
         onNavigate={(section) => navigate({ kind: "settings", section })}
         onClose={() => navigate(DASHBOARD)}
         alertsApi={desktopAlertsApi}
+        networkApi={networkSettingsApi}
         snapshot={snapshot}
         pairingControls={pairingControls}
         notifications={{

@@ -78,8 +78,9 @@ notification worker. Launch at login and appearance controls remain unfinished.
 Settings → Machines shows the outbound inventory and opens existing pairing,
 sharing and SSH setup without navigating back to the dashboard. Inbound
 viewer management is still CLI-only. Advanced shows whether the desktop can
-reach the local agent and points to the CLI doctor for more detail. Network
-configuration is still CLI-only.
+reach the local agent and points to the CLI doctor for more detail. Network reads the saved and running UDP listen-port policies, lets the
+operator save an automatic or fixed port, and reports when an external daemon
+restart is required. Relay and advertised-address configuration remain CLI-only.
 
 
 CI evaluates every non-draft PR transition against its complete base-to-head
