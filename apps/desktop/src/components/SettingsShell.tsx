@@ -1,3 +1,4 @@
+import { AdvancedSettings } from "./AdvancedSettings";
 import { type ComponentProps, useEffect, useRef } from "react";
 
 import type { AlertsApi } from "../alerts-api";
@@ -5,6 +6,7 @@ import { SETTINGS_SECTIONS, type SettingsSection } from "../settings-route";
 import { nodeStateRegistry } from "../state-model";
 import type { FleetSnapshot } from "../types";
 import { AlertsSettings } from "./AlertsSettings";
+import { NetworkSettings, type NetworkApi } from "./NetworkSettings";
 import { NotificationControls, type NotificationControlsProps } from "./NotificationControls";
 import { PairMachineControl } from "./PairMachineControl";
 
@@ -69,6 +71,7 @@ export function SettingsShell({
   onNavigate,
   onClose,
   alertsApi,
+  networkApi,
   notifications,
   snapshot,
   pairingControls,
@@ -77,6 +80,7 @@ export function SettingsShell({
   onNavigate: (section: SettingsSection) => void;
   onClose: () => void;
   alertsApi: AlertsApi;
+  networkApi: NetworkApi;
   notifications: NotificationControlsProps;
   snapshot: FleetSnapshot;
   pairingControls: ComponentProps<typeof PairMachineControl>;
@@ -139,27 +143,9 @@ export function SettingsShell({
           ) : section === "machines" ? (
             <MachinesSettings snapshot={snapshot} pairing={pairingControls} />
           ) : section === "advanced" ? (
-            <div className="settings-content">
-              <dl className="settings-diagnostics">
-                <div>
-                  <dt>Local agent</dt>
-                  <dd>{snapshot.daemon === "connected" ? "Connected" : "Unavailable"}</dd>
-                </div>
-              </dl>
-              <div className="settings-unavailable" role="note">
-                <p>For more diagnostics, run this on the machine:</p>
-                <code>rackio doctor</code>
-              </div>
-            </div>
+            <AdvancedSettings api={networkApi} snapshot={snapshot} />
           ) : (
-            <div className="settings-unavailable" role="note">
-              <p>
-                Relay, listen port and advertised addresses cannot be changed here yet. Use the
-                rackio command on this machine, for example:
-              </p>
-              <code>rackio listen-port set 47123</code>
-              <p>Network changes may require a daemon restart before taking effect.</p>
-            </div>
+            <NetworkSettings api={networkApi} />
           )}
         </section>
       </div>
