@@ -43,3 +43,17 @@ test("returns to the dashboard", async ({ mount }) => {
   await component.getByRole("button", { name: "← Dashboard" }).click();
   await expect(component.getByText("dashboard")).toBeVisible();
 });
+
+test("shows notification settings in General without exposing a fake login toggle", async ({
+  mount,
+}) => {
+  const component = await mount(<SettingsShellFixture />);
+  const general = component.getByRole("region", { name: "General" });
+  await expect(general.getByRole("button", { name: "Notifications off" })).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+  await expect(general.getByLabel("Notify at")).toHaveValue("critical");
+  await expect(general.getByRole("note")).toContainText("Launch at login and appearance");
+  await expect(general.getByRole("switch")).toHaveCount(0);
+});

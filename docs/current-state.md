@@ -58,7 +58,7 @@ NAT and mixed-OS release matrices.
 | Collector | CPU, memory, swap, disk, network rate, hottest-sensor temperature, uptime, OS and architecture | GPU, per-sensor temperature history, processes, containers and logs are not implemented |
 | Tray | A single running instance (a second launch hands off to the first and opens its dashboard); one status item per machine titled with a one-glyph badge and state symbol — the name's initial, or an icon (one character or emoji) chosen on the machine's card and kept as a desktop preference; one submenu per machine carrying the same metrics as the dashboard card — CPU, memory, swap, the fullest filesystem by mount name, temperature, network rate and uptime — plus the connection path and RTT | Metrics an unreachable machine cannot report show an em dash and no bar rather than a stale value |
 | Local history | 2-second samples, SQLite WAL batches, raw/minute retention and 64 MiB pruning | Cross-machine long-term aggregation is intentionally absent |
-| Health thresholds | Built-in disk, memory, CPU and hardware-relative temperature levels with sustained-condition windows, per-rule `rackio alerts` retuning, disable and machine-wide off, applied to the running daemon without a restart, each breach published as a named detail line that reaches the card and the OS notification | Thresholds are changed from the CLI or `config.json`; the desktop has no threshold editor |
+| Health thresholds | Built-in disk, memory, CPU and hardware-relative temperature levels with sustained-condition windows, per-rule `rackio alerts` retuning, disable and machine-wide off, applied to the running daemon without a restart, each breach published as a named detail line that reaches the card and the OS notification | This machine’s thresholds can be viewed and retuned in Settings → Alerts or with the CLI; remote rules remain read-only |
 | Remote server | Endpoint authentication, allowlist authorization, immediate revoke teardown, node info, live metrics, health, path and bounded history protocol, an operator-configured fixed listen port that survives restarts, and operator-configured advertised addresses given to the endpoint as NAT-traversal candidates | Container-lab evidence covers the direct, hole-punched, relayed and outage paths; real-network, IPv6 and carrier-grade NAT evidence remains incomplete |
 | Pairing | Five-minute, attempt-limited, single-use secret, window-scoped mDNS endpoint advertisement, copy/paste import, local QR generation, private file import/export, and bundles that carry operator-configured advertised addresses alongside this machine's own | Cross-LAN pairing still depends on transferred direct addresses or a configured self-hosted relay: a machine behind NAT needs an operator-supplied UDP address configured with `rackio advertise-address`, because nothing discovers the router's external address |
 | Viewer daemon | Secret-free remote inventory, reconnect loop, persisted last-known snapshot, bounded remote history query, periodic health/path refresh, direct-address refresh from authenticated sessions, structured path-change and session-established events, and stale/offline derivation | Container-lab evidence covers path migration in both directions; real-network evidence remains incomplete |
@@ -68,6 +68,19 @@ NAT and mixed-OS release matrices.
 | macOS | Dedicated daemon user/group, LaunchDaemon lifecycle, preserving uninstaller and fail-closed signed/notarized pkg builder | A real Developer ID signature, notarization receipt and reboot evidence require release credentials and a clean macOS host |
 | Windows | Explicit-DACL named-pipe IPC with caller-token verification, Windows Service installer/uninstaller and a GitHub-hosted CI integration scenario | Authenticode/MSI signing, clean-host remote-client rejection and reboot evidence require a Windows release host |
 | Relay | Version-pinned upstream relay container and configuration, and an operator-pinned CA certificate so a relay signed by an internal authority is reachable instead of only a publicly trusted one | Internet-exposure workflow and token delivery; the container lab covers fallback, outage and migration, but not a relay reached across the public internet |
+
+Settings → General controls local desktop notifications and their delivery
+threshold. Opening Settings or starting the desktop does not request OS
+permission; an explicit enable action can do so. The current notification
+delivery depends on the running renderer, not on an independent native
+notification worker. Launch at login and appearance controls remain unfinished.
+
+Settings → Machines shows the outbound inventory and opens existing pairing,
+sharing and SSH setup without navigating back to the dashboard. Inbound
+viewer management is still CLI-only. Advanced shows whether the desktop can
+reach the local agent and points to the CLI doctor for more detail. Network
+configuration is still CLI-only.
+
 
 CI evaluates every non-draft PR transition against its complete base-to-head
 change set using the planner from the protected base revision. It runs only the
