@@ -110,6 +110,36 @@ The default branch accepts changes only after required CI, Security and CodeQL
 checks pass. A green local run is useful evidence but does not replace platform
 or network checks that require another environment.
 
+### Before squashing a pull request
+
+Pull-request CI checks the commits on the source branch. GitHub can assemble
+a different message when squashing, so green pull-request CI does not validate
+the exact final subject and body. Preview the complete message in the squash
+dialog, put its subject and body in a text file, then check the final text
+from the repository root before merging:
+
+~~~sh
+pnpm commitlint --verbose < /path/to/squash-message.txt
+~~~
+
+Use a Conventional Commits subject, a blank line, and explanatory prose
+wrapped at no more than 100 characters per line. Put issue references and
+other trailers at the end, after a blank line. Prose below the first trailer
+can be interpreted as a footer. For example:
+
+~~~text
+fix(core): restore a stable clock sample
+
+Use the independent system clock to verify the returned timestamp.
+Retain the existing monotonic-time boundary.
+
+Refs: #123
+~~~
+
+If the preflight fails, edit the prospective message in the merge dialog and
+validate it again; do not skip or relax Commitlint. The push job remains the
+final check of what actually landed.
+
 The monitored manifests, version-update schedules and pull-request grouping are
 owned by [`.github/dependabot.yml`](.github/dependabot.yml). Eligible Cargo and
 npm security patch/minor updates and routine patch updates may enable GitHub's

@@ -69,3 +69,27 @@ export function notificationStateFromPreferences(view: DesktopPreferencesView): 
     ? { state: "requesting", threshold }
     : { state: "disabled", threshold };
 }
+
+/** Restoring a saved preference must not prompt or modify it. Only an explicit Enable can ask. */
+export async function reconcileNotificationPermission(
+  restored: NotificationState,
+  hasPermission: () => Promise<boolean>,
+): Promise<NotificationState> {
+  if (restored.state !== "requesting") return restored;
+  const { threshold } = restored;
+  try {
+    if (await hasPermission()) return { state: "enabled", threshold };
+    return {
+      state: "denied",
+      threshold,
+      message:
+        "Notifications are not permitted. Allow them in system settings, then enable them here.",
+    };
+  } catch (error: unknown) {
+    return {
+      state: "error",
+      threshold,
+      message: `Could not check notification permission: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+}

@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 
 import type { SettingsSection } from "../settings-route";
+import { initialDesktopState } from "../state-model";
 import { fakeApi } from "./AlertsSettings.fixture";
 import { SettingsShell } from "./SettingsShell";
 
@@ -16,6 +17,22 @@ export function SettingsShellFixture({ start = "general" }: { start?: SettingsSe
       onNavigate={setSection}
       onClose={() => setClosed(true)}
       alertsApi={api}
+      snapshot={initialDesktopState.snapshot}
+      pairingControls={{
+        pairing: initialDesktopState.pairing,
+        pairingShare: initialDesktopState.pairingShare,
+        sshBootstrap: initialDesktopState.sshBootstrap,
+        onPair: async () => undefined,
+        onCreatePairingShare: async () => undefined,
+        onInspectSshHost: async () => undefined,
+        onInstallViaSsh: async () => undefined,
+      }}
+      notifications={{
+        status: { state: "disabled", threshold: "critical" },
+        onEnable: async () => undefined,
+        onDisable: () => undefined,
+        onThresholdChange: () => undefined,
+      }}
     />
   );
 }

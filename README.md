@@ -110,15 +110,20 @@ reserved example; replace it with the TLS hostname of your own relay.
 
 ## Installation and operations
 
-Published evaluation pre-releases of the headless Linux agent install without a
-local build:
+For an unsupported headless Linux evaluation, follow the
+[pre-release guide](docs/operations.md#headless-linux-evaluation-pre-release)
+to obtain and inspect the installer and verify the archive's provenance.
+Use the exact GitHub tag (example below). The installer adds the leading
+`v` itself, so strip it from the value passed to `--version`:
 
 ```sh
-sh install.sh --version <VERSION> \
+tag=v0.1.0-rc.1
+sh install.sh --version "${tag#v}" \
   --releases-url https://github.com/genm/rackio/releases/download
 ```
 
-They are immutable GitHub pre-releases with per-architecture checksums and
+When evaluation artifacts are published, they are immutable GitHub pre-releases
+with per-architecture checksums and
 build-provenance attestations, and they are explicitly unsupported: no version
 pointer advertises them, and the publication workflow refuses to create a
 supported release.
@@ -127,7 +132,7 @@ The end-to-end operator workflow—source evaluation, intended Linux server
 installation, pairing, SSH-assisted air-gapped bootstrap, relay configuration,
 state interpretation and decommissioning—is in
 [`docs/operations.md`](docs/operations.md). It also makes the current
-no-public-release status and the distinction between checksum verification and
+lack of a supported production release and the distinction between checksum verification and
 independent release provenance explicit.
 
 The release archive contract and package-specific build details remain in
