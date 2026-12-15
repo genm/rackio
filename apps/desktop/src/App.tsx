@@ -24,11 +24,11 @@ import { machineNotificationTransitions } from "./notification-policy";
 import {
   loadDesktopPreferences,
   notificationStateFromPreferences,
+  reconcileNotificationPermission,
 } from "./notification-preferences";
 import { DASHBOARD, useView } from "./settings-route";
 import { initialDesktopState } from "./state-model";
 import type {
-  DesktopPreferences,
   DesktopPreferencesView,
   FleetNode,
   FleetSnapshot,
@@ -43,13 +43,6 @@ import type {
   SshBootstrapStatus,
   SshTarget,
 } from "./types";
-
-const DEFAULT_PREFERENCES: DesktopPreferences = {
-  version: 1,
-  notificationsEnabled: false,
-  notificationThreshold: "critical",
-  appearance: "system",
-};
 
 export default function App() {
   const [view, navigate] = useView();
@@ -71,6 +64,10 @@ export default function App() {
   // notification fields are edited here; appearance is carried through so a
   // save never overwrites a choice made elsewhere.
   const preferences = useRef<DesktopPreferencesView | null>(null);
+  const changingNotification = useRef(false);
+  const [notificationEditable, setNotificationEditable] = useState(false);
+  const [notificationBusy, setNotificationBusy] = useState(false);
+  const [notificationSaveError, setNotificationSaveError] = useState<string | null>(null);
   // Per machine, not per rack: a fleet-level state hides which box changed and
   // stays silent when a second machine fails while the first is still down.
   const previousMachineStates = useRef<Map<string, NodeState>>(new Map());
@@ -181,51 +178,51 @@ export default function App() {
     await viewHistory(machineDetail.node, hours);
   };
 
-  /**
-   * Persist the notification intent. Resolves to an error message when the
-   * native store could not save it; the in-memory preference is then left
-   * as it was, so the window never shows a choice that will not survive a
-   * restart.
-   */
-  const saveNotificationPreferences = async (
-    enabled: boolean,
-    threshold: NotificationThreshold,
-  ): Promise<string | undefined> => {
-    const current = preferences.current ?? { ...DEFAULT_PREFERENCES };
+  /** Apply only confirmed writes; report failed saves without altering the effective preference. */
+  const writeNotificationPreferences = async (
+    change: (current: DesktopPreferencesView) => Promise<void>,
+  ) => {
+    const current = preferences.current;
+    if (!notificationEditable || changingNotification.current || current === null) return;
+    changingNotification.current = true;
+    setNotificationBusy(true);
+    setNotificationSaveError(null);
     try {
-      preferences.current = await saveDesktopPreferences({
-        version: 1,
-        notificationsEnabled: enabled,
-        notificationThreshold: threshold,
-        appearance: current.appearance,
-      });
-      return undefined;
+      await change(current);
     } catch (error: unknown) {
-      return error instanceof Error ? error.message : String(error);
+      setNotificationSaveError(
+        `Could not update notification settings: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    } finally {
+      changingNotification.current = false;
+      setNotificationBusy(false);
     }
   };
-
-  const failNotificationSave = (threshold: NotificationThreshold, message: string) =>
-    setNotificationState({
-      state: "error",
-      threshold,
-      message: `Could not save notification preferences: ${message}`,
-    });
-
-  /**
-   * Check, and if needed ask for, the operating system's permission. Only a
-   * user-initiated enable persists its outcome: a launch that merely restores a
-   * stored preference must not rewrite it because permission was revoked.
-   */
-  const enableNotifications = async (
-    threshold: NotificationThreshold = notificationState.threshold,
-    userInitiated = true,
+  const saveNotificationPreferences = async (
+    current: DesktopPreferencesView,
+    enabled: boolean,
+    threshold: NotificationThreshold,
   ) => {
-    setNotificationState({ state: "requesting", threshold });
-    try {
+    const confirmed = await saveDesktopPreferences({
+      version: 1,
+      notificationsEnabled: enabled,
+      notificationThreshold: threshold,
+      appearance: current.appearance,
+    });
+    if (
+      !confirmed.persisted ||
+      confirmed.loadError !== null ||
+      confirmed.notificationsEnabled !== enabled ||
+      confirmed.notificationThreshold !== threshold
+    )
+      throw new Error("The saved preference could not be confirmed.");
+    preferences.current = confirmed;
+  };
+  const enableNotifications = () =>
+    writeNotificationPreferences(async (current) => {
+      const threshold = current.notificationThreshold;
       const granted = (await isPermissionGranted()) || (await requestPermission()) === "granted";
       if (!granted) {
-        if (userInitiated) await saveNotificationPreferences(false, threshold);
         setNotificationState({
           state: "denied",
           threshold,
@@ -233,42 +230,20 @@ export default function App() {
         });
         return;
       }
-      if (userInitiated) {
-        const failure = await saveNotificationPreferences(true, threshold);
-        if (failure !== undefined) {
-          failNotificationSave(threshold, failure);
-          return;
-        }
-      }
+      await saveNotificationPreferences(current, true, threshold);
       setNotificationState({ state: "enabled", threshold });
-    } catch (error: unknown) {
-      setNotificationState({
-        state: "error",
-        threshold,
-        message: error instanceof Error ? error.message : String(error),
-      });
-    }
-  };
-
-  const disableNotifications = async () => {
-    const threshold = notificationState.threshold;
-    const failure = await saveNotificationPreferences(false, threshold);
-    if (failure !== undefined) {
-      failNotificationSave(threshold, failure);
-      return;
-    }
-    setNotificationState({ state: "disabled", threshold });
-  };
-
-  const setNotificationThreshold = async (threshold: NotificationThreshold) => {
-    const enabled = notificationState.state === "enabled";
-    const failure = await saveNotificationPreferences(enabled, threshold);
-    if (failure !== undefined) {
-      failNotificationSave(notificationState.threshold, failure);
-      return;
-    }
-    setNotificationState((current) => ({ ...current, threshold }));
-  };
+    });
+  const disableNotifications = () =>
+    writeNotificationPreferences(async (current) => {
+      const threshold = current.notificationThreshold;
+      await saveNotificationPreferences(current, false, threshold);
+      setNotificationState({ state: "disabled", threshold });
+    });
+  const setNotificationThreshold = (threshold: NotificationThreshold) =>
+    writeNotificationPreferences(async (current) => {
+      await saveNotificationPreferences(current, current.notificationsEnabled, threshold);
+      setNotificationState((status) => ({ ...status, threshold }));
+    });
 
   useEffect(() => {
     let active = true;
@@ -276,14 +251,15 @@ export default function App() {
       { fetchDesktopPreferences, migrateLegacyPreferences },
       window.localStorage,
     )
-      .then((view) => {
+      .then(async (view) => {
         if (!active) return;
-        preferences.current = view;
         const restored = notificationStateFromPreferences(view);
         setNotificationState(restored);
-        if (restored.state === "requesting") {
-          void enableNotifications(restored.threshold, false);
-        }
+        const confirmed = await reconcileNotificationPermission(restored, isPermissionGranted);
+        if (!active) return;
+        preferences.current = view;
+        setNotificationState(confirmed);
+        setNotificationEditable(view.loadError === null);
       })
       .catch((error: unknown) => {
         if (!active) return;
@@ -352,6 +328,16 @@ export default function App() {
     }
   }, [notificationState, snapshot]);
 
+  const pairingControls = {
+    pairing,
+    pairingShare,
+    sshBootstrap,
+    onPair: pairMachine,
+    onCreatePairingShare: createPairingShare,
+    onInspectSshHost: inspectSshHost,
+    onInstallViaSsh: installViaSsh,
+  };
+
   // Monitoring and notifications live in this component, so switching views
   // only changes what is rendered: leaving Dashboard for Settings must not
   // unmount them, or notifications would stop while Settings is open.
@@ -362,6 +348,18 @@ export default function App() {
         onNavigate={(section) => navigate({ kind: "settings", section })}
         onClose={() => navigate(DASHBOARD)}
         alertsApi={desktopAlertsApi}
+        snapshot={snapshot}
+        pairingControls={pairingControls}
+        notifications={{
+          status: notificationState,
+          savedEnabled: preferences.current?.notificationsEnabled ?? false,
+          editable: notificationEditable,
+          busy: notificationBusy,
+          saveError: notificationSaveError,
+          onEnable: enableNotifications,
+          onDisable: () => void disableNotifications(),
+          onThresholdChange: (threshold) => void setNotificationThreshold(threshold),
+        }}
       />
     );
   }
@@ -370,21 +368,11 @@ export default function App() {
     <Dashboard
       onOpenSettings={() => navigate({ kind: "settings", section: "general" })}
       snapshot={snapshot}
-      pairing={pairing}
-      pairingShare={pairingShare}
-      sshBootstrap={sshBootstrap}
+      {...pairingControls}
       machineDetail={machineDetail}
-      notificationState={notificationState}
-      onPair={pairMachine}
-      onCreatePairingShare={createPairingShare}
-      onInspectSshHost={inspectSshHost}
-      onInstallViaSsh={installViaSsh}
       onViewHistory={viewHistory}
       onCloseHistory={() => setMachineDetail(initialDesktopState.machineDetail)}
       onHistoryRangeChange={changeHistoryRange}
-      onEnableNotifications={() => enableNotifications()}
-      onDisableNotifications={() => void disableNotifications()}
-      onNotificationThresholdChange={(threshold) => void setNotificationThreshold(threshold)}
       onTrayIconChange={changeTrayIcon}
     />
   );

@@ -6,8 +6,6 @@ import type {
   FleetNode,
   HistoryRange,
   MachineDetailState,
-  NotificationState,
-  NotificationThreshold,
   PairingStatus,
   PairingShareState,
   SshBootstrapInput,
@@ -20,7 +18,6 @@ import { useStoredMetricMap } from "../useStoredMetricMap";
 import { FleetCompare } from "./FleetCompare";
 import { NodeCard } from "./NodeCard";
 import { MachineDetail } from "./MachineDetail";
-import { NotificationControls } from "./NotificationControls";
 import { PairMachineControl } from "./PairMachineControl";
 
 export function Dashboard({
@@ -29,7 +26,6 @@ export function Dashboard({
   sshBootstrap = initialDesktopState.sshBootstrap,
   machineDetail = initialDesktopState.machineDetail,
   traySurface = initialDesktopState.traySurface,
-  notificationState = initialDesktopState.notificationState,
   pairingShare = initialDesktopState.pairingShare,
   onPair = async () => undefined,
   onInspectSshHost = async () => undefined,
@@ -37,9 +33,6 @@ export function Dashboard({
   onViewHistory = async () => undefined,
   onCloseHistory = () => undefined,
   onHistoryRangeChange = () => undefined,
-  onEnableNotifications = async () => undefined,
-  onDisableNotifications = () => undefined,
-  onNotificationThresholdChange = () => undefined,
   onCreatePairingShare = async () => undefined,
   onTrayIconChange = async () => undefined,
   onOpenSettings,
@@ -49,7 +42,6 @@ export function Dashboard({
   sshBootstrap?: SshBootstrapStatus;
   machineDetail?: MachineDetailState;
   traySurface?: TraySurfaceState;
-  notificationState?: NotificationState;
   pairingShare?: PairingShareState;
   onPair?: (bundle: string) => Promise<void>;
   onInspectSshHost?: (target: SshTarget) => Promise<void>;
@@ -57,9 +49,6 @@ export function Dashboard({
   onViewHistory?: (node: FleetNode) => Promise<void>;
   onCloseHistory?: () => void;
   onHistoryRangeChange?: (hours: HistoryRange) => void;
-  onEnableNotifications?: () => Promise<void>;
-  onDisableNotifications?: () => void;
-  onNotificationThresholdChange?: (threshold: NotificationThreshold) => void;
   onCreatePairingShare?: () => Promise<void>;
   onTrayIconChange?: (node: FleetNode, icon: string | null) => Promise<void>;
   /** Present only where a Settings destination exists; absent hides the entry. */
@@ -111,12 +100,6 @@ export function Dashboard({
               Settings
             </button>
           )}
-          <NotificationControls
-            status={notificationState}
-            onEnable={onEnableNotifications}
-            onDisable={onDisableNotifications}
-            onThresholdChange={onNotificationThresholdChange}
-          />
           <PairMachineControl
             pairing={pairing}
             sshBootstrap={sshBootstrap}

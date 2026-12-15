@@ -214,9 +214,22 @@ main {
   gap: 9px;
 }
 
+.general-settings,
+.settings-content,
+.notification-settings {
+  display: grid;
+  gap: 12px;
+}
+
+.general-settings > p:not(.settings-unavailable) {
+  color: #a3b3a8;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
 .notification-controls {
-  position: relative;
-  padding: 4px 5px 4px 10px;
+  flex-wrap: wrap;
+  padding: 10px;
   border: 1px solid #202b25;
   border-radius: 9px;
   background: #101612;
@@ -226,35 +239,26 @@ main {
   display: flex;
   align-items: center;
   gap: 7px;
-  color: #7f8e85;
-  font-size: 10px;
+  color: #a3b3a8;
+  font-size: 12px;
 }
 
 .notification-controls select {
-  border: 0;
-  outline: none;
+  padding: 5px;
+  border: 1px solid #384b40;
+  border-radius: 4px;
   color: #cbd7d0;
-  background: transparent;
+  background: #101612;
   font: inherit;
 }
 
-.notification-toggle {
-  padding: 6px 8px;
-  font-size: 10px;
-}
-
 .notification-error {
-  position: absolute;
-  z-index: 2;
-  top: calc(100% + 7px);
-  right: 0;
-  width: 280px;
   padding: 9px 11px;
   border: 1px solid #59312e;
   border-radius: 8px;
   color: #ff9a93;
   background: #251613;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 h1,
@@ -1212,8 +1216,7 @@ h2 {
   }
 
   .notification-controls {
-    flex-direction: column;
-    align-items: flex-end;
+    align-items: flex-start;
   }
 
   .summary p {
@@ -1469,6 +1472,42 @@ h2 {
 .settings-page {
   display: grid;
   gap: 14px;
+}
+
+.settings-content h3 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.settings-content p {
+  color: #a3b3a8;
+  font-size: 13px;
+}
+
+.settings-machines-list,
+.settings-diagnostics {
+  display: grid;
+  gap: 8px;
+  padding: 0;
+  margin: 0;
+}
+
+.settings-machines-list li,
+.settings-diagnostics > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid #202b25;
+  border-radius: 8px;
+}
+
+.settings-machines-list li span:first-child {
+  overflow-wrap: anywhere;
+}
+
+.settings-diagnostics dd {
+  margin: 0;
 }
 
 .settings-unavailable {
