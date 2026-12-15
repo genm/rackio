@@ -1,8 +1,12 @@
-import { useEffect, useRef } from "react";
+import { type ComponentProps, useEffect, useRef } from "react";
 
 import type { AlertsApi } from "../alerts-api";
 import { SETTINGS_SECTIONS, type SettingsSection } from "../settings-route";
+import { nodeStateRegistry } from "../state-model";
+import type { FleetSnapshot } from "../types";
 import { AlertsSettings } from "./AlertsSettings";
+import { NotificationControls, type NotificationControlsProps } from "./NotificationControls";
+import { PairMachineControl } from "./PairMachineControl";
 
 const TITLES: Record<SettingsSection, string> = {
   general: "General",
@@ -12,30 +16,47 @@ const TITLES: Record<SettingsSection, string> = {
   advanced: "Advanced",
 };
 
-/**
- * What to use until a section has its own page. A section is never rendered
- * with controls that do nothing: it says plainly that it is not built yet and
- * names the way to do the same thing today.
- */
-const UNAVAILABLE: Record<
-  Exclude<SettingsSection, "alerts">,
-  { body: string; command?: string }
-> = {
-  general: {
-    body: "Launch at login and appearance cannot be changed here yet. Desktop notification choices are in the dashboard header.",
-  },
-  machines: {
-    body: "Pairing and monitoring are managed from Pair machine on the dashboard. Trust management for machines that monitor this one is not available in the desktop yet.",
-  },
-  network: {
-    body: "Relay, listen port and advertised addresses cannot be changed here yet. Use the rackio command on this machine, for example:",
-    command: "rackio listen-port set 47123",
-  },
-  advanced: {
-    body: "Diagnostics are not shown here yet. Run this on the machine to check its configuration:",
-    command: "rackio doctor",
-  },
-};
+function MachinesSettings({
+  snapshot,
+  pairing,
+}: {
+  snapshot: FleetSnapshot;
+  pairing: ComponentProps<typeof PairMachineControl>;
+}) {
+  const remotes = snapshot.nodes.filter((node) => typeof node.endpointId === "string");
+  return (
+    <div className="settings-content">
+      <section aria-labelledby="monitored-machines-title" className="settings-content">
+        <h3 id="monitored-machines-title">Machines this device monitors</h3>
+        {snapshot.daemon !== "connected" ? (
+          <p>Cannot read monitored machines while the local agent is unavailable.</p>
+        ) : remotes.length === 0 ? (
+          <p>No remote machines are paired.</p>
+        ) : (
+          <ul className="settings-machines-list">
+            {remotes.map((node) => (
+              <li key={node.id}>
+                <span>{node.name}</span>
+                <span>{nodeStateRegistry[node.state].label}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+      <div>
+        <PairMachineControl {...pairing} />
+      </div>
+      <section className="settings-unavailable" aria-labelledby="inbound-viewers-title">
+        <h3 id="inbound-viewers-title">Viewers allowed to monitor this device</h3>
+        <p>
+          This is a separate relationship. The desktop cannot list or revoke these viewers yet. On
+          this device, run:
+        </p>
+        <code>rackio peer list</code>
+      </section>
+    </div>
+  );
+}
 
 /**
  * The Settings destination: section navigation plus the section's page.
@@ -48,11 +69,17 @@ export function SettingsShell({
   onNavigate,
   onClose,
   alertsApi,
+  notifications,
+  snapshot,
+  pairingControls,
 }: {
   section: SettingsSection;
   onNavigate: (section: SettingsSection) => void;
   onClose: () => void;
   alertsApi: AlertsApi;
+  notifications: NotificationControlsProps;
+  snapshot: FleetSnapshot;
+  pairingControls: ComponentProps<typeof PairMachineControl>;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const first = useRef(true);
@@ -96,14 +123,42 @@ export function SettingsShell({
           <h2 id="settings-page-title" ref={heading} tabIndex={-1}>
             {TITLES[section]}
           </h2>
-          {section === "alerts" ? (
+          {section === "general" ? (
+            <div className="general-settings">
+              <p>
+                Desktop notifications appear on this computer when a machine needs attention. They
+                do not change the monitored machine’s alert rules.
+              </p>
+              <NotificationControls {...notifications} />
+              <p className="settings-unavailable" role="note">
+                Launch at login and appearance are not configurable here yet.
+              </p>
+            </div>
+          ) : section === "alerts" ? (
             <AlertsSettings api={alertsApi} />
+          ) : section === "machines" ? (
+            <MachinesSettings snapshot={snapshot} pairing={pairingControls} />
+          ) : section === "advanced" ? (
+            <div className="settings-content">
+              <dl className="settings-diagnostics">
+                <div>
+                  <dt>Local agent</dt>
+                  <dd>{snapshot.daemon === "connected" ? "Connected" : "Unavailable"}</dd>
+                </div>
+              </dl>
+              <div className="settings-unavailable" role="note">
+                <p>For more diagnostics, run this on the machine:</p>
+                <code>rackio doctor</code>
+              </div>
+            </div>
           ) : (
             <div className="settings-unavailable" role="note">
-              <p>{UNAVAILABLE[section].body}</p>
-              {UNAVAILABLE[section].command === undefined ? null : (
-                <code>{UNAVAILABLE[section].command}</code>
-              )}
+              <p>
+                Relay, listen port and advertised addresses cannot be changed here yet. Use the
+                rackio command on this machine, for example:
+              </p>
+              <code>rackio listen-port set 47123</code>
+              <p>Network changes may require a daemon restart before taking effect.</p>
             </div>
           )}
         </section>

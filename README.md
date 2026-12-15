@@ -122,7 +122,8 @@ sh install.sh --version "${tag#v}" \
   --releases-url https://github.com/genm/rackio/releases/download
 ```
 
-They are immutable GitHub pre-releases with per-architecture checksums and
+When evaluation artifacts are published, they are immutable GitHub pre-releases
+with per-architecture checksums and
 build-provenance attestations, and they are explicitly unsupported: no version
 pointer advertises them, and the publication workflow refuses to create a
 supported release.

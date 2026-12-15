@@ -6,6 +6,7 @@ import {
   loadDesktopPreferences,
   notificationStateFromPreferences,
   readLegacyNotificationPreferences,
+  reconcileNotificationPermission,
 } from "./notification-preferences";
 import type { DesktopPreferencesView } from "./types";
 
@@ -115,5 +116,45 @@ describe("startup notification state", () => {
       view({ loadError: "bad json", notificationsEnabled: true }),
     );
     expect(state.state).toBe("error");
+  });
+});
+
+describe("restoring OS notification permission", () => {
+  it("never checks permission for a preference that is off or unreadable", async () => {
+    const permission = vi.fn().mockResolvedValue(true);
+    for (const overrides of [{}, { notificationsEnabled: true, loadError: "unreadable" }]) {
+      const restored = notificationStateFromPreferences(view(overrides));
+      await expect(reconcileNotificationPermission(restored, permission)).resolves.toEqual(
+        restored,
+      );
+    }
+    expect(permission).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [true, "enabled"],
+    [false, "denied"],
+  ] as const)("uses OS permission %s to derive effective state %s", async (granted, state) => {
+    const restored = notificationStateFromPreferences(
+      view({ notificationsEnabled: true, notificationThreshold: "warning" }),
+    );
+    await expect(
+      reconcileNotificationPermission(restored, async () => granted),
+    ).resolves.toMatchObject({
+      state,
+      threshold: "warning",
+    });
+  });
+
+  it("reports inability to read OS permission instead of assuming consent", async () => {
+    const restored = notificationStateFromPreferences(view({ notificationsEnabled: true }));
+    await expect(
+      reconcileNotificationPermission(restored, async () => {
+        throw new Error("OS check unavailable");
+      }),
+    ).resolves.toMatchObject({
+      state: "error",
+      message: expect.stringContaining("OS check unavailable"),
+    });
   });
 });
