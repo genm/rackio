@@ -97,7 +97,8 @@ enum AlertCommand {
         id: String,
         #[arg(long, value_parser = finite_threshold)]
         threshold: Option<f64>,
-        /// How many two-second samples in a row the condition must hold.
+        /// How many samples in a row, nominally two seconds apart, must meet the
+        /// condition.
         #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
         samples: Option<u32>,
         #[arg(long, value_parser = ["warning", "critical"])]

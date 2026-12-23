@@ -35,7 +35,11 @@ export function comparisonText(comparison: AlertComparison): string {
   return comparison === "less_than_or_equal" ? "at or below" : "at or above";
 }
 
-/** The duration of `samples` consecutive samples, exactly, without rounding. */
+/**
+ * The nominal duration of `samples` consecutive samples, without rounding. A
+ * delayed reading makes the real window longer, so callers must not present it
+ * as a guarantee.
+ */
 export function windowDuration(samples: number, intervalSeconds: number): string {
   const total = samples * intervalSeconds;
   const minutes = Math.floor(total / 60);
@@ -58,7 +62,7 @@ export function describeRule(rule: AlertRule, intervalSeconds: number): string {
     rule.comparison,
   )} ${formatValue(rule.threshold, metric.unit)} for ${rule.consecutive_samples} ${
     rule.consecutive_samples === 1 ? "sample" : "samples"
-  } (${windowDuration(rule.consecutive_samples, intervalSeconds)})`;
+  } (nominally ${windowDuration(rule.consecutive_samples, intervalSeconds)})`;
 }
 
 export type SourceLabel = "Built-in" | "Customized" | "Custom rule";

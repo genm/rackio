@@ -10,9 +10,11 @@ test("shows this machine's rules with source, units and sustained windows", asyn
   await expect(component.getByText("This machine", { exact: true })).toBeVisible();
   await expect(component.getByText(/managed on that machine/)).toBeVisible();
   await expect(
-    component.getByText("Warning when disk usage is at or above 90 % for 3 samples (6 s)"),
+    component.getByText(
+      "Warning when disk usage is at or above 90 % for 3 samples (nominally 6 s)",
+    ),
   ).toBeVisible();
-  await expect(component.getByText(/for 150 samples \(5 min\)/)).toBeVisible();
+  await expect(component.getByText(/for 150 samples \(nominally 5 min\)/)).toBeVisible();
   await expect(component.getByText("Built-in").first()).toBeVisible();
   await expect(component.getByText("Customized")).toBeVisible();
   await expect(component.getByText("Custom rule")).toBeVisible();
@@ -37,10 +39,12 @@ test("edits a rule against the revision it loaded and reports it applied", async
   await component.getByRole("button", { name: "Edit disk-capacity-warning" }).click();
   await component.getByLabel(/^Threshold, at or above/).fill("92");
   await component.getByLabel("Consecutive samples").fill("5");
-  await expect(component.getByText(/must hold for 10 s/)).toBeVisible();
+  await expect(component.getByText(/nominally 10 s at one sample every 2 s/)).toBeVisible();
   await component.getByRole("button", { name: "Save rule" }).click();
   await expect(component.getByText("Saved and applied to disk-capacity-warning.")).toBeVisible();
-  await expect(component.getByText(/at or above 92 % for 5 samples \(10 s\)/)).toBeVisible();
+  await expect(
+    component.getByText(/at or above 92 % for 5 samples \(nominally 10 s\)/),
+  ).toBeVisible();
   const sent = (await calls(page)) as { method: string; args: { expectedRevision: string }[] }[];
   const edit = sent.find((call) => call.method === "setRule");
   expect(edit?.args[0].expectedRevision).toBe("r1");

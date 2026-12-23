@@ -264,9 +264,9 @@ export function AlertsSettings({ api }: { api: AlertsApi }) {
                   </label>
                   {parsed?.ok ? (
                     <p className="hint">
-                      The condition must hold for{" "}
-                      {windowDuration(parsed.consecutiveSamples, interval)} (one sample every{" "}
-                      {interval} s).
+                      Every sample in the run must meet the condition: nominally{" "}
+                      {windowDuration(parsed.consecutiveSamples, interval)} at one sample every{" "}
+                      {interval} s, longer if readings are delayed.
                     </p>
                   ) : (
                     <p role="alert" className="notice error">
