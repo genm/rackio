@@ -45,7 +45,7 @@ pub struct ProtocolVersion {
 }
 
 impl ProtocolVersion {
-    pub const V1: Self = Self { major: 1, minor: 1 };
+    pub const V1: Self = Self { major: 1, minor: 2 };
 
     #[must_use]
     pub const fn is_compatible_with(&self, other: &Self) -> bool {
@@ -532,4 +532,20 @@ pub struct HealthSnapshot {
     pub storage_degraded: bool,
     pub remote_listener_degraded: bool,
     pub details: Vec<String>,
+    /// Which resources are short, as data rather than as the prose in
+    /// `details`. Empty also when a peer is older than protocol 1.2, so an empty
+    /// list never proves that nothing is short; `state` still speaks for those.
+    #[serde(default)]
+    pub pressures: Vec<ResourcePressure>,
+}
+
+/// One resource at or past the level its machine's own alert rules set.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResourcePressure {
+    /// One of `ALERT_METRICS`.
+    pub metric: String,
+    pub severity: NodeState,
+    /// Whether the breach has lasted as long as its rule asks. `false` means it
+    /// is still building and has changed neither the state nor notifications.
+    pub sustained: bool,
 }

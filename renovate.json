@@ -1,0 +1,71 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Dependabot owns Cargo, npm, action and relay-image updates (.github/dependabot.yml). Renovate owns only the pins Dependabot cannot read, so that no update arrives twice.",
+  "extends": [
+    "config:recommended",
+    ":disableDependencyDashboard",
+    ":semanticCommitTypeAll(chore)"
+  ],
+  "timezone": "Asia/Tokyo",
+  "schedule": ["* 0-8 * * 2"],
+  "rebaseWhen": "conflicted",
+  "minimumReleaseAge": "3 days",
+  "vulnerabilityAlerts": { "enabled": false },
+  "enabledManagers": ["mise", "github-actions", "npm", "dockerfile"],
+  "packageRules": [
+    {
+      "description": "One pull request for every pin Renovate owns: a tool pinned in both mise.toml and a workflow must move in both.",
+      "matchPackageNames": ["*"],
+      "matchUpdateTypes": ["minor", "patch", "pin", "digest", "pinDigest"],
+      "groupName": "tool pins",
+      "groupSlug": "tool-pins"
+    },
+    {
+      "description": "Dependabot owns package.json dependencies; only the workspace overrides and the pnpm pin remain here.",
+      "matchManagers": ["npm"],
+      "matchDepTypes": ["!pnpm-workspace.overrides", "!packageManager"],
+      "enabled": false
+    },
+    {
+      "description": "An override patches one major line for the packages that still require it; another major would break them.",
+      "matchDepTypes": ["pnpm-workspace.overrides"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    },
+    {
+      "description": "Dependabot owns the relay images; the NAT lab Dockerfiles remain here.",
+      "matchManagers": ["dockerfile"],
+      "matchFileNames": ["relay-package/**"],
+      "enabled": false
+    },
+    {
+      "description": "Dependabot owns action references, and runner images are chosen deliberately.",
+      "matchManagers": ["github-actions"],
+      "matchDepTypes": ["action", "workflow", "github-runner"],
+      "enabled": false
+    },
+    {
+      "description": "install-action only installs tool versions listed in its own release, so it moves with the tools.",
+      "matchManagers": ["github-actions"],
+      "matchPackageNames": ["taiki-e/install-action"],
+      "enabled": true
+    },
+    {
+      "description": "Workflows pin these two with a checksum Renovate cannot compute. Keep them out of the group so that a person can add it without blocking the other tools.",
+      "matchManagers": ["mise"],
+      "matchDepNames": ["actionlint", "aqua:gitleaks/gitleaks"],
+      "groupName": null
+    },
+    {
+      "description": "A Rust release also moves rust-toolchain.toml and Cargo.toml, so it is upgraded by hand. Image digests of the current release still update.",
+      "matchDepNames": ["rust"],
+      "matchUpdateTypes": ["major", "minor", "patch"],
+      "enabled": false
+    },
+    {
+      "description": "Registries publish no timestamp for a digest, so a release age would block it forever.",
+      "matchDatasources": ["docker"],
+      "minimumReleaseAge": null
+    }
+  ]
+}

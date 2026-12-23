@@ -45,6 +45,8 @@ const FRONTEND_PATHS = [
   /^apps\/desktop\/(?!src-tauri\/)/,
   /^apps\/desktop\/src-tauri\/(?:capabilities\/.*|tauri\.conf)\.json$/,
   /^scripts\/.*\.mjs$/,
+  // The wiring tests check that the two dependency bots own separate updates.
+  /^(?:renovate\.json|\.github\/dependabot\.yml)$/,
 ];
 
 const SECURITY_POLICY_PATHS = [

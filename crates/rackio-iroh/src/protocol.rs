@@ -76,6 +76,15 @@ pub(crate) fn health(health: &core::HealthSnapshot) -> wire::HealthSnapshot {
         storage_degraded: health.storage_degraded,
         remote_listener_degraded: health.remote_listener_degraded,
         details: health.details.clone(),
+        pressures: health
+            .pressures
+            .iter()
+            .map(|pressure| wire::ResourcePressure {
+                metric: pressure.metric.clone(),
+                severity: node_state(pressure.severity),
+                sustained: pressure.sustained,
+            })
+            .collect(),
     }
 }
 
@@ -285,6 +294,11 @@ mod tests {
             storage_degraded: false,
             remote_listener_degraded: true,
             details: vec![String::from("storage is read-only")],
+            pressures: vec![core::ResourcePressure {
+                metric: String::from("disk_percent"),
+                severity: core::NodeState::Critical,
+                sustained: true,
+            }],
         };
 
         let wire = health(&snapshot);
@@ -294,5 +308,13 @@ mod tests {
         assert!(!wire.storage_degraded);
         assert!(wire.remote_listener_degraded);
         assert_eq!(wire.details, vec![String::from("storage is read-only")]);
+        assert_eq!(
+            wire.pressures,
+            vec![wire::ResourcePressure {
+                metric: String::from("disk_percent"),
+                severity: 3,
+                sustained: true,
+            }]
+        );
     }
 }

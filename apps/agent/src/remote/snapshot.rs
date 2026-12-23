@@ -1,7 +1,9 @@
 //! The in-memory view of one paired machine and the freshness rule that
 //! derives stale/offline from when this viewer last saw it.
 
-use rackio_core::{ConnectionPath, MetricSample, NodeInfo, NodeState, TrendWindow};
+use rackio_core::{
+    ConnectionPath, MetricSample, NodeInfo, NodeState, ResourcePressure, TrendWindow,
+};
 use serde::Serialize;
 
 use super::registry::RemoteMachineRecord;
@@ -20,6 +22,9 @@ pub struct RemoteMachineSnapshot {
     pub last_seen_ms: Option<i64>,
     pub trend: TrendWindow,
     pub details: Vec<String>,
+    /// As old as `state`, and only as trustworthy: a viewer must not present
+    /// these for a machine that is stale or offline.
+    pub pressures: Vec<ResourcePressure>,
 }
 
 impl RemoteMachineSnapshot {
@@ -35,6 +40,7 @@ impl RemoteMachineSnapshot {
                 last_seen_ms: persisted.last_seen_ms,
                 trend: persisted.trend.clone(),
                 details: persisted.details.clone(),
+                pressures: persisted.pressures.clone(),
             };
         }
         Self {
@@ -47,6 +53,7 @@ impl RemoteMachineSnapshot {
             last_seen_ms: None,
             trend: TrendWindow::default(),
             details: vec![String::from("Waiting for remote connection")],
+            pressures: Vec::new(),
         }
     }
 

@@ -152,6 +152,13 @@ be resolved. Major updates, routine minor updates, maintainer-modified branches,
 and unrecognized metadata also remain manual. The executable policy is
 [`scripts/dependabot-automerge-policy.mjs`](scripts/dependabot-automerge-policy.mjs).
 
+Renovate covers only the pins Dependabot cannot read, as configured in
+[`renovate.json`](renovate.json): tools in `mise.toml` and in workflow inputs,
+the NAT lab images, the pnpm version and the pnpm overrides. They arrive weekly
+in one grouped pull request, which always needs manual review. A Rust release is
+upgraded by hand. An update to actionlint or Gitleaks also needs the version and
+checksum in the workflow; the CI wiring test fails until they match `mise.toml`.
+
 Mutation testing, fuzzing and link checking run on a schedule instead, in the
 `Deep verification` workflow. They do not gate a merge, but a failure there is a
 real gap in the evidence this repository claims to have — see
