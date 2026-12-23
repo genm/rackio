@@ -62,6 +62,7 @@ async fn apply_health(
     errors: &[rackio_core::CollectorError],
     severity: Option<NodeState>,
     alert_details: &[String],
+    pressures: Vec<rackio_core::ResourcePressure>,
 ) {
     let degraded = !errors.is_empty();
     let mut health = runtime.health.write().await;
@@ -72,6 +73,9 @@ async fn apply_health(
         );
     }
     health.collector_degraded = degraded;
+    // Published under any state: a full disk is a common reason for storage to
+    // degrade, and `Degraded` alone would hide it.
+    health.pressures = pressures;
     project_health(&mut health, severity, alert_details);
 }
 
@@ -200,7 +204,15 @@ pub(super) async fn sample_loop(
         let alert_details = alerts.active_details();
         // A source the collector could not read must be visible as a degraded
         // collector, not hidden behind an otherwise healthy snapshot.
-        apply_health(&runtime, &sample.errors, severity, &alert_details).await;
+        let pressures = alerts.pressures(&rules);
+        apply_health(
+            &runtime,
+            &sample.errors,
+            severity,
+            &alert_details,
+            pressures,
+        )
+        .await;
         let _ = latest.send(Some(sample.clone()));
         runtime
             .trend
@@ -531,6 +543,7 @@ mod tests {
             storage_degraded: false,
             remote_listener_degraded: false,
             details: Vec::new(),
+            pressures: Vec::new(),
         }
     }
 

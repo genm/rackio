@@ -2,10 +2,17 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{MetricSample, NodeState};
+use crate::{MetricSample, NodeState, ResourcePressure};
 
 /// Samples per minute at the two-second sampling cadence.
 const SAMPLES_PER_MINUTE: u32 = 30;
+
+/// How many samples in a row have to breach a rule before it is published as a
+/// pressure that is still building.
+///
+/// The same confirmation the shipped disk rules ask for. It keeps one spiky
+/// reading off the status item without inventing a second, tray-only level.
+const BUILDING_SAMPLES: u32 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -404,6 +411,45 @@ impl AlertEvaluator {
             .max_by_key(|severity| severity_rank(*severity))
     }
 
+    /// Which resources are short right now, at most one entry per metric, most
+    /// urgent first.
+    ///
+    /// This is `active_details` as data, plus the breaches that have not yet
+    /// lasted as long as their rule asks. Those are marked unsustained and
+    /// change neither the machine's state nor its notifications: a surface that
+    /// is only glanced at can show a saturated processor within seconds, while
+    /// the rule still decides when it is worth interrupting someone.
+    #[must_use]
+    pub fn pressures(&self, rules: &[AlertRule]) -> Vec<ResourcePressure> {
+        let urgency =
+            |pressure: &ResourcePressure| (pressure.sustained, severity_rank(pressure.severity));
+        let mut pressures: Vec<ResourcePressure> = Vec::new();
+        for rule in rules {
+            let sustained = self.active.contains_key(&rule.id);
+            let count = self.counts.get(&rule.id).copied().unwrap_or_default();
+            if !sustained && count < BUILDING_SAMPLES {
+                continue;
+            }
+            let pressure = ResourcePressure {
+                metric: rule.metric.clone(),
+                severity: rule.severity,
+                sustained,
+            };
+            match pressures
+                .iter_mut()
+                .find(|known| known.metric == pressure.metric)
+            {
+                Some(known) if urgency(&pressure) > urgency(known) => *known = pressure,
+                Some(_) => {}
+                None => pressures.push(pressure),
+            }
+        }
+        // Stable, so equally urgent resources keep their rule order instead of
+        // swapping places on the status item between ticks.
+        pressures.sort_by_key(|pressure| std::cmp::Reverse(urgency(pressure)));
+        pressures
+    }
+
     /// One human-readable line per active alert, most severe first, for the
     /// health snapshot an operator and every paired viewer read.
     #[must_use]
@@ -574,7 +620,7 @@ fn percentage(used: u64, total: u64) -> f64 {
 mod tests {
     use crate::{
         AlertEvaluator, AlertRule, AlertSignal, Comparison, DiskMetric, MetricSample, NodeState,
-        TemperatureMetric,
+        ResourcePressure, TemperatureMetric, default_alert_rules,
     };
 
     fn sample(cpu: f32) -> MetricSample {
@@ -900,6 +946,76 @@ mod tests {
                 entry.rule.severity
             );
         }
+    }
+
+    #[test]
+    fn a_shortage_is_published_while_it_builds_without_raising_the_alert() {
+        // The five-minute CPU rule exists so a busy machine pages nobody. A
+        // glance at the status item should not have to wait for it.
+        let rules = default_alert_rules();
+        let mut evaluator = AlertEvaluator::default();
+        let building = vec![ResourcePressure {
+            metric: String::from("cpu_percent"),
+            severity: NodeState::Warning,
+            sustained: false,
+        }];
+
+        for _ in 0..2 {
+            let _ = evaluator.evaluate(&sample(97.0), &rules);
+            assert_eq!(evaluator.pressures(&rules), Vec::new(), "a spike is noise");
+        }
+        assert_eq!(evaluator.evaluate(&sample(97.0), &rules), Vec::new());
+        assert_eq!(evaluator.pressures(&rules), building);
+        assert_eq!(evaluator.worst_active_severity(), None);
+
+        // One reading below the level ends it at once.
+        let _ = evaluator.evaluate(&sample(20.0), &rules);
+        assert_eq!(evaluator.pressures(&rules), Vec::new());
+
+        for _ in 0..150 {
+            let _ = evaluator.evaluate(&sample(97.0), &rules);
+        }
+        assert_eq!(evaluator.worst_active_severity(), Some(NodeState::Warning));
+        assert!(evaluator.pressures(&rules)[0].sustained);
+    }
+
+    #[test]
+    fn a_resource_is_published_once_with_its_most_urgent_level_first() {
+        let mut full = sample(97.0);
+        full.disks = vec![DiskMetric {
+            mount: String::from("/"),
+            total_bytes: 100,
+            used_bytes: 96,
+        }];
+        let rules = default_alert_rules();
+        let mut evaluator = AlertEvaluator::default();
+        for _ in 0..3 {
+            let _ = evaluator.evaluate(&full, &rules);
+        }
+
+        let pressures = evaluator.pressures(&rules);
+        let summary: Vec<_> = pressures
+            .iter()
+            .map(|pressure| {
+                (
+                    pressure.metric.as_str(),
+                    pressure.severity,
+                    pressure.sustained,
+                )
+            })
+            .collect();
+        // Both disk levels fired; only the critical one is worth showing.
+        assert_eq!(
+            summary,
+            vec![
+                ("disk_percent", NodeState::Critical, true),
+                ("cpu_percent", NodeState::Warning, false),
+            ]
+        );
+
+        // Switching a rule off takes its mark away on the next reading.
+        let _ = evaluator.evaluate(&full, &[]);
+        assert_eq!(evaluator.pressures(&[]), Vec::new());
     }
 
     #[test]

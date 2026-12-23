@@ -609,6 +609,7 @@ mod tests {
                     storage_degraded: false,
                     remote_listener_degraded: false,
                     details: Vec::new(),
+                    pressures: Vec::new(),
                 }),
                 latest,
                 trend: RwLock::new(TrendWindow::default()),
