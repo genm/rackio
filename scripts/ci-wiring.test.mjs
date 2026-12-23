@@ -137,3 +137,63 @@ test("pull requests restore caches but only main saves them", () => {
     assert.match(String(step.if), mainOnly, `${workflow}/${jobId}`);
   }
 });
+
+// Tool versions stated in workflows, as [mise tool name suffix, version, place].
+function workflowToolPins() {
+  const pins = [];
+  for (const { workflow, jobId, step } of workflowSteps()) {
+    const place = `${workflow}/${jobId}`;
+    if (step.uses?.startsWith("taiki-e/install-action@")) {
+      for (const tool of step.with.tool.split(",")) pins.push([...tool.trim().split("@"), place]);
+    }
+    if (step.uses?.startsWith("aquasecurity/trivy-action@")) {
+      pins.push(["trivy", step.with.version.replace(/^v/, ""), place]);
+    }
+    if (step.uses?.startsWith("actions/setup-node@")) {
+      pins.push(["node", String(step.with["node-version"]), place]);
+    }
+    for (const [key, value] of Object.entries(step.env ?? {})) {
+      const name = key.match(/^(ACTIONLINT|GITLEAKS)_VERSION$/)?.[1];
+      if (name) pins.push([name.toLowerCase(), String(value), place]);
+    }
+  }
+  return pins;
+}
+
+function pinDrift(pins, tools) {
+  const local = new Map(
+    Object.entries(tools).map(([name, value]) => [
+      name.split(/[:/]/).at(-1),
+      typeof value === "string" ? value : value.version,
+    ]),
+  );
+  return pins
+    .filter(([name, version]) => local.get(name) !== version)
+    .map(([name, version, place]) => `${place}: ${name} ${version}, mise.toml ${local.get(name)}`);
+}
+
+test("tools pinned in workflows match the versions in mise.toml", () => {
+  // Otherwise `mise run check` and hosted CI judge a change with different tools.
+  const { tools } = parse(readFileSync(resolve("mise.toml"), "utf8"));
+  const pins = workflowToolPins();
+  const seen = new Set(pins.map(([name]) => name));
+  for (const name of ["actionlint", "gitleaks", "trivy", "node", "zizmor", "cargo-nextest"]) {
+    assert.ok(seen.has(name), `${name} is no longer read from the workflows`);
+  }
+  assert.deepEqual(pinDrift(pins, tools), []);
+  assert.equal(pinDrift(pins, { ...tools, trivy: "0.0.0" }).length, 2);
+});
+
+test("Dependabot and Renovate own separate updates", () => {
+  const renovate = JSON.parse(readFileSync(resolve("renovate.json"), "utf8"));
+  assert.ok(!renovate.enabledManagers.includes("cargo"));
+  const installAction = load(readFileSync(resolve(".github/dependabot.yml"), "utf8"))
+    .updates.find((update) => update["package-ecosystem"] === "github-actions")
+    .ignore.find((entry) => entry["dependency-name"] === "taiki-e/install-action");
+  // Without explicit update types the rule would also silence security updates.
+  assert.deepEqual(installAction?.["update-types"], [
+    "version-update:semver-major",
+    "version-update:semver-minor",
+    "version-update:semver-patch",
+  ]);
+});
