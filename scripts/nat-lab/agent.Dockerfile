@@ -43,7 +43,7 @@ RUN find crates apps/agent -name '*.rs' -exec touch {} + \
     && cargo build --locked -p rackio-agent \
     && install -m 0755 target/debug/rackio /usr/local/bin/rackio
 
-FROM debian:bookworm-slim@sha256:abd67ffcfa541b485a3dff59865ab629aa048a6c613e639d36e7456b0b229241
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
 
 # iproute2 points the LAN machines at their NAT router, tcpdump captures the
 # evidence, iputils-ping measures link loss and procps stops the daemon by name.

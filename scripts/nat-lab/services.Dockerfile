@@ -7,7 +7,7 @@
 # than an artefact of there being nothing to contact. One image, role chosen at
 # run time by `LAB_SERVICE_ROLE`, the same pattern the router image uses.
 
-FROM debian:bookworm-slim@sha256:abd67ffcfa541b485a3dff59865ab629aa048a6c613e639d36e7456b0b229241
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
 
 # dnsmasq answers the lab's names, busybox serves HTTP and provides nslookup for
 # the health check, curl is the HTTP health check, iproute2 reports the
