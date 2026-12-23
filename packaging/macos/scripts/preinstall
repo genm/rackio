@@ -2,4 +2,15 @@
 set -eu
 
 launchctl bootout system/dev.rackio.agent >/dev/null 2>&1 || true
+# `bootout` can return while the daemon is still flushing. Bootstrapping the
+# same label before it is gone fails, so an upgrade has to wait here.
+attempt=0
+while launchctl print system/dev.rackio.agent >/dev/null 2>&1; do
+  attempt=$((attempt + 1))
+  [ "$attempt" -lt 30 ] || {
+    echo "The running Rackio agent did not stop" >&2
+    exit 1
+  }
+  sleep 1
+done
 exit 0

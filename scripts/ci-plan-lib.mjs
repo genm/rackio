@@ -31,7 +31,8 @@ const LINUX_RUST_PATHS = [
   /^fuzz\/(?!corpus\/)/,
 ];
 
-const MACOS_RUST_PATHS = [/^packaging\/macos\/(?!.*\.md$)/];
+// One installer serves Linux and macOS, so a change to it has to reach both legs.
+const MACOS_RUST_PATHS = [/^install\.sh$/, /^packaging\/macos\/(?!.*\.md$)/];
 
 const WINDOWS_RUST_PATHS = [
   /^packaging\/windows\/(?!.*\.md$)/,

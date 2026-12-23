@@ -15,6 +15,8 @@ fi
 }
 
 launchctl bootout system/dev.rackio.agent >/dev/null 2>&1 || true
+# Before the binary goes, so no entry outlives the program it was made for.
+/usr/libexec/ApplicationFirewall/socketfilterfw --remove /usr/local/bin/rackio >/dev/null 2>&1 || true
 rm -f /Library/LaunchDaemons/dev.rackio.agent.plist /usr/local/bin/rackio
 rm -rf /usr/local/lib/rackio
 rm -rf /usr/local/share/doc/rackio

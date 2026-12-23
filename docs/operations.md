@@ -43,6 +43,7 @@ internet.
 | Headless Linux evaluation now | Install a published pre-release from its GitHub Release | systemd, `x86_64` or `aarch64`, root or `sudo`, and acceptance that it is unsupported |
 | Headless Linux after a supported release exists | Download installer or use the documented HTTPS command | systemd, `x86_64` or `aarch64`, root or `sudo` |
 | A Linux host cannot reach a release server | Desktop **Pair machine → SSH** | Existing SSH key/agent access, verified host key, local archive plus checksum, and non-interactive root access |
+| Headless macOS evaluation now | [`install.sh` with a locally built archive](../packaging/README.md#script-installer) | An administrator password once, and acceptance that it is unsupported |
 | macOS or Windows agent | Signed platform package | Not yet supported for public installation; see the release checklist |
 
 Do not substitute an SSH bootstrap or a self-hosted relay for release signing.

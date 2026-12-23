@@ -152,6 +152,45 @@ gh attestation verify \
 
 ## macOS LaunchDaemon
 
+Two installers share one service definition and one pair of lifecycle scripts:
+[`../install.sh`](../install.sh) for headless machines, and a signed `.pkg` for
+desktop distribution. No macOS asset is published yet.
+
+### Script installer
+
+`install.sh` detects macOS and takes the same options as on Linux. It needs no
+Developer ID certificate, and asks for an administrator password once:
+
+```sh
+sh install.sh \
+  --archive rackio-v<VERSION>-aarch64-apple-darwin.tar.gz \
+  --checksum rackio-v<VERSION>-aarch64-apple-darwin.tar.gz.sha256
+```
+
+Build that archive from a compiled binary:
+
+```sh
+packaging/macos/package-archive.sh \
+  "${CARGO_TARGET_DIR:-target}/release/rackio" \
+  <VERSION> \
+  aarch64-apple-darwin
+```
+
+Besides the steps the pkg performs, it adds one entry to the macOS application
+firewall: incoming connections for `/usr/local/bin/rackio`. Viewers connect to
+the machine they monitor, and macOS otherwise holds the first packet until
+someone answers a prompt on that machine's screen. The installer changes no
+other firewall setting, and the uninstaller removes the entry. Each install
+replaces it, because without a Developer ID the entry fits only one build. Pass
+`--no-firewall` to leave the firewall alone. If the entry is not accepted, as on
+some managed Macs, the installer exits with an error although the agent runs.
+
+macOS also asks before a program may reach the local network. Programs that
+launchd starts as system daemons are exempt, which is why the agent is not
+installed as a per-user LaunchAgent.
+
+### Signed package
+
 The pkg scripts create a dedicated `_rackio` daemon account and
 `_rackio-viewers` group, create the data/log/runtime directories, install the
 binary and load the plist under `/Library/LaunchDaemons`.
