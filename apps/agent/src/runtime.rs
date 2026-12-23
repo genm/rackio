@@ -110,7 +110,7 @@ pub async fn run_daemon(paths: AppPaths) -> anyhow::Result<()> {
     // Probe the host before advertising what this machine can collect, and
     // hand the same collector to the sampler so the advertised capabilities
     // and the published samples come from one source.
-    let collector = SystemCollector::new();
+    let mut collector = SystemCollector::new();
     let info = node_info(node_id, collector.capabilities());
     let (latest_tx, latest_rx) = watch::channel(None);
     let store = MetricStore::open(paths.data.join("metrics.sqlite3"))?;
@@ -152,7 +152,7 @@ pub async fn run_daemon(paths: AppPaths) -> anyhow::Result<()> {
     let effective_network = EffectiveNetwork::from_config(&config);
     let mut sampler = tokio::spawn(sample_loop(
         Arc::clone(&runtime),
-        collector,
+        move || collector.sample(),
         alert_rules_rx,
         latest_tx,
         shutdown_rx,

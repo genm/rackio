@@ -408,7 +408,7 @@ actual P2P path separately.
 Rackio ships the levels that are generally worth acting on, so an untouched
 machine still reports trouble:
 
-| Rule | Condition | Sustained for | State |
+| Rule | Condition | Nominal window | State |
 | --- | --- | --- | --- |
 | `disk-capacity-warning` | fullest filesystem at or above 90 % | 6 s | `warning` |
 | `disk-capacity-critical` | fullest filesystem at or above 95 % | 6 s | `critical` |
@@ -417,6 +417,10 @@ machine still reports trouble:
 | `cpu-saturation-warning` | CPU at or above 90 % | 5 min | `warning` |
 | `temperature-headroom-warning` | within 5 °C of the hardware's own limit | 30 s | `warning` |
 | `temperature-critical` | at or past the hardware's own limit | 30 s | `critical` |
+
+The window is nominal: a rule counts consecutive samples, normally taken every
+two seconds. When a reading is delayed, sampling resumes at that pace instead of
+catching up, so the real window is longer and can include time nobody observed.
 
 The sustained window is what separates a busy machine from one in trouble: a
 compile pins the CPU, a backup fills a cache, and neither should page anyone.
@@ -441,9 +445,9 @@ rackio alerts list
 sudo rackio alerts set disk-capacity-warning --threshold 80
 ```
 
-`set` accepts `--threshold`, `--samples` (two-second samples in a row),
-`--severity warning|critical`, and — when defining a rule Rackio does not ship —
-`--metric` and `--comparison at-or-above|at-or-below`. Omitted options keep
+`set` accepts `--threshold`, `--samples` (samples in a row, nominally two seconds
+apart), `--severity warning|critical`, and — when defining a rule Rackio does
+not ship — `--metric` and `--comparison at-or-above|at-or-below`. Omitted options keep
 their current value, so retuning a level never restates the rest of the rule.
 
 | Command | Effect |

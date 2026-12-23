@@ -36,7 +36,7 @@ describe("windowDuration", () => {
 describe("describeRule", () => {
   it("states metric, comparison, unit and sustained window", () => {
     expect(describeRule(rule(), 2)).toBe(
-      "Warning when disk usage is at or above 90 % for 3 samples (6 s)",
+      "Warning when disk usage is at or above 90 % for 3 samples (nominally 6 s)",
     );
   });
 
