@@ -202,6 +202,15 @@ test("Dependabot configuration selects the Actions CodeQL language", () => {
   assert.equal(plan.codeql_rust, false);
 });
 
+test("dependency bot configuration selects the job that checks its ownership split", () => {
+  for (const file of ["renovate.json", ".github/dependabot.yml"]) {
+    const plan = classifyChangedFiles([file]);
+    assert.equal(plan.frontend, true, file);
+    assert.equal(plan.rust, false, file);
+    assert.equal(plan.full_run, false, file);
+  }
+});
+
 test("Tauri JSON configuration selects both desktop owners", () => {
   const plan = classifyChangedFiles(["apps/desktop/src-tauri/tauri.conf.json"]);
   assert.equal(plan.rust, true);
