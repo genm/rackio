@@ -177,6 +177,13 @@ pub(crate) fn machine_json(
         "lastSeenMs": last_seen_ms,
         "trend": trend.iter().map(trend_point_json).collect::<Vec<_>>(),
         "detail": detail,
+        // The local machine nests its health; a remote snapshot is flat. A peer
+        // too old to publish pressures has none here and keeps its `state`.
+        "pressures": source
+            .get("pressures")
+            .or_else(|| source.pointer("/health/pressures"))
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!([])),
     }))
 }
 
@@ -259,6 +266,29 @@ mod tests {
         // The headline figure stays the fullest filesystem, now attributable.
         assert_eq!(machine.get("diskUsedBytes"), Some(&serde_json::json!(190)));
         assert_eq!(machine.get("diskMount"), Some(&serde_json::json!("/data")));
+    }
+
+    #[test]
+    fn local_and_remote_machines_carry_the_resources_they_are_short_of() {
+        let pressures = serde_json::json!([
+            { "metric": "disk_percent", "severity": "critical", "sustained": true },
+        ]);
+        let node = serde_json::json!({ "node_id": "id", "display_name": "Server" });
+        for (source, expected) in [
+            (
+                serde_json::json!({ "node": node, "health": { "pressures": pressures } }),
+                &pressures,
+            ),
+            (
+                serde_json::json!({ "node": node, "pressures": pressures }),
+                &pressures,
+            ),
+            (serde_json::json!({ "node": node }), &serde_json::json!([])),
+        ] {
+            let machine = machine_json(&source, "critical", "unknown", None, None, &[], None)
+                .unwrap_or_else(|error| panic!("{error}"));
+            assert_eq!(machine.get("pressures"), Some(expected));
+        }
     }
 
     #[test]

@@ -6,8 +6,9 @@
 use std::time::Duration;
 
 use rackio_core::{
-    CapabilityState, CollectorError, ConnectionPath, DiskMetric, HealthSnapshot, MetricCapability,
-    MetricSample, NetworkMetric, NodeInfo, NodeState, ProtocolVersion, TemperatureMetric,
+    ALERT_METRICS, CapabilityState, CollectorError, ConnectionPath, DiskMetric, HealthSnapshot,
+    MetricCapability, MetricSample, NetworkMetric, NodeInfo, NodeState, ProtocolVersion,
+    ResourcePressure, TemperatureMetric,
 };
 use rackio_iroh::{ClientConnection, TransportError};
 use rackio_protocol::{
@@ -97,6 +98,7 @@ pub(super) async fn get_health(
         storage_degraded: health.storage_degraded,
         remote_listener_degraded: health.remote_listener_degraded,
         details: health.details,
+        pressures: resource_pressures(health.pressures),
     })
 }
 
@@ -200,6 +202,32 @@ pub(super) fn metric_sample(sample: rackio_protocol::v1::MetricSample) -> Metric
     }
 }
 
+/// Keep the pressures this viewer can name, one per metric.
+///
+/// The list is peer-supplied and is held in memory and written to the registry,
+/// so it is bounded by the metrics a rule may name rather than by what the peer
+/// chose to send. An entry that is dropped here is not lost evidence: `state`
+/// and `details` still carry the peer's verdict.
+fn resource_pressures(
+    pressures: Vec<rackio_protocol::v1::ResourcePressure>,
+) -> Vec<ResourcePressure> {
+    let mut known: Vec<ResourcePressure> = Vec::new();
+    for pressure in pressures {
+        let severity = node_state(pressure.severity);
+        if ALERT_METRICS.contains(&pressure.metric.as_str())
+            && matches!(severity, NodeState::Warning | NodeState::Critical)
+            && !known.iter().any(|entry| entry.metric == pressure.metric)
+        {
+            known.push(ResourcePressure {
+                metric: pressure.metric,
+                severity,
+                sustained: pressure.sustained,
+            });
+        }
+    }
+    known
+}
+
 fn capability_state(state: i32) -> CapabilityState {
     match rackio_protocol::v1::CapabilityState::try_from(state) {
         Ok(rackio_protocol::v1::CapabilityState::Supported) => CapabilityState::Supported,
@@ -236,7 +264,34 @@ fn connection_path(path: i32) -> ConnectionPath {
 mod tests {
     use rackio_protocol::v1 as wire;
 
-    use super::metric_sample;
+    use rackio_core::{NodeState, ResourcePressure};
+
+    use super::{metric_sample, resource_pressures};
+
+    #[test]
+    fn only_pressures_this_viewer_can_name_are_kept_once_each() {
+        // Peer-supplied, stored and persisted: a hostile peer must not be able
+        // to grow it, and a level no threshold can reach is not a level.
+        let sent = |metric: &str, severity: wire::NodeState| wire::ResourcePressure {
+            metric: String::from(metric),
+            severity: severity as i32,
+            sustained: true,
+        };
+        let decoded = resource_pressures(vec![
+            sent("disk_percent", wire::NodeState::Critical),
+            sent("disk_percent", wire::NodeState::Warning),
+            sent("gpu_percent", wire::NodeState::Critical),
+            sent("cpu_percent", wire::NodeState::Healthy),
+        ]);
+        assert_eq!(
+            decoded,
+            vec![ResourcePressure {
+                metric: String::from("disk_percent"),
+                severity: NodeState::Critical,
+                sustained: true,
+            }]
+        );
+    }
 
     #[test]
     fn a_non_finite_reading_is_reported_as_absent_not_as_a_number() {

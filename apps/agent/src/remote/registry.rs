@@ -11,7 +11,9 @@ use std::{
     sync::{Arc, RwLock},
 };
 
-use rackio_core::{ConnectionPath, MetricSample, NodeInfo, NodeState, TrendWindow};
+use rackio_core::{
+    ConnectionPath, MetricSample, NodeInfo, NodeState, ResourcePressure, TrendWindow,
+};
 use rackio_iroh::{PairingBundle, PairingError};
 use serde::{Deserialize, Serialize};
 
@@ -41,6 +43,9 @@ pub(super) struct PersistedRemoteSnapshot {
     #[serde(default)]
     pub(super) trend: TrendWindow,
     pub(super) details: Vec<String>,
+    /// Defaulted so registries written before protocol 1.2 still load.
+    #[serde(default)]
+    pub(super) pressures: Vec<ResourcePressure>,
 }
 
 impl RemoteMachineRecord {
@@ -68,6 +73,7 @@ impl From<&RemoteMachineSnapshot> for PersistedRemoteSnapshot {
             last_seen_ms: snapshot.last_seen_ms,
             trend: snapshot.trend.clone(),
             details: snapshot.details.clone(),
+            pressures: snapshot.pressures.clone(),
         }
     }
 }
