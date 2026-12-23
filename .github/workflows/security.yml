@@ -105,6 +105,15 @@ jobs:
       - name: Select pinned Rust toolchain
         if: env.RUN_SECURITY_POLICY == 'true'
         run: rustup show
+      - name: Cache cargo registry
+        if: env.RUN_SECURITY_POLICY == 'true'
+        # Generating the notices reads the source of every locked crate, so a
+        # cold registry downloads all of them. Nothing here compiles, hence no
+        # target/ cache. Only main writes; see the Rust cache in ci.yml.
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-targets: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install Rust policy tools
         if: env.RUN_SECURITY_POLICY == 'true'
         uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
@@ -135,9 +144,9 @@ jobs:
         if: env.RUN_SECURITY_POLICY == 'true'
         id: pnpm-store
         run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
-      - name: Cache pnpm store
+      - name: Restore pnpm store
         if: env.RUN_SECURITY_POLICY == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.pnpm-store.outputs.path }}
           key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}

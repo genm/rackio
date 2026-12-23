@@ -116,3 +116,24 @@ test("the Windows GNU gate keeps its full cross-compilation scope in one Clippy 
     [],
   );
 });
+
+test("pull requests restore caches but only main saves them", () => {
+  // Pull-request caches are unreadable from other branches, and they evict the
+  // main caches every pull request depends on once the 10 GB limit is reached.
+  const mainOnly = /github\.ref == 'refs\/heads\/main'/;
+  const steps = workflowSteps().filter(({ workflow }) =>
+    ["ci.yml", "security.yml", "codeql.yml"].includes(workflow),
+  );
+  const uses = (action) => steps.filter(({ step }) => step.uses?.startsWith(`${action}@`));
+
+  assert.deepEqual(uses("actions/cache"), [], "use actions/cache/restore plus a main-only save");
+  const rustCaches = uses("Swatinem/rust-cache");
+  const saves = uses("actions/cache/save");
+  assert.ok(rustCaches.length > 0 && saves.length > 0);
+  for (const { workflow, jobId, step } of rustCaches) {
+    assert.match(String(step.with["save-if"]), mainOnly, `${workflow}/${jobId}`);
+  }
+  for (const { workflow, jobId, step } of saves) {
+    assert.match(String(step.if), mainOnly, `${workflow}/${jobId}`);
+  }
+});

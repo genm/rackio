@@ -33,7 +33,12 @@ env:
 jobs:
   select:
     name: Select the notice-blocked pull request
-    if: github.event_name == 'workflow_run'
+    # The script rechecks both conditions; stating them here keeps every other
+    # Security run from queueing a runner only to report "skipped".
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'failure'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

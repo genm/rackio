@@ -122,8 +122,9 @@ jobs:
       - name: Resolve pnpm store path
         id: pnpm-store
         run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
-      - name: Cache pnpm store
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore pnpm store
+        id: pnpm-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.pnpm-store.outputs.path }}
           key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
@@ -131,6 +132,15 @@ jobs:
             pnpm-store-${{ runner.os }}-
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Save pnpm store
+        # The one writer of this key: this job runs on every push to main, and
+        # the other pnpm jobs only restore. See the Rust cache for why pull
+        # requests never save.
+        if: github.ref == 'refs/heads/main' && steps.pnpm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: ${{ steps.pnpm-cache.outputs.cache-primary-key }}
       - name: Validate pull request commits
         if: github.event_name == 'pull_request'
         env:
@@ -197,6 +207,15 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ matrix.os }}
+          # The fuzz crate is a detached workspace with its own target/, which
+          # the Linux leg type-checks below.
+          workspaces: |
+            . -> target
+            fuzz -> target
+          # Only main writes. A pull request's cache is invisible to every other
+          # branch, yet a few of them fill the 10 GB repository limit and evict
+          # the main caches that all pull requests restore from.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Validate Windows PowerShell syntax
         if: env.RUN_RUST == 'true' && runner.os == 'Windows'
         shell: pwsh
@@ -339,6 +358,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: windows-gnu-cross
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install Windows GNU cross-compile target and linker
         if: env.RUN_RUST_WINDOWS_CROSS == 'true'
         env:
@@ -425,9 +445,9 @@ jobs:
         if: env.RUN_FRONTEND == 'true'
         id: pnpm-store
         run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
-      - name: Cache pnpm store
+      - name: Restore pnpm store
         if: env.RUN_FRONTEND == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.pnpm-store.outputs.path }}
           key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
@@ -436,15 +456,24 @@ jobs:
       - name: Install dependencies
         if: env.RUN_FRONTEND == 'true'
         run: pnpm install --frozen-lockfile
-      - name: Cache Playwright browsers
+      - name: Restore Playwright browsers
         if: env.RUN_FRONTEND == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: playwright-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
       - name: Install component-test browser
         if: env.RUN_FRONTEND == 'true'
         run: pnpm --filter @rackio/desktop exec playwright install --with-deps chromium
+      - name: Save Playwright browsers
+        if: >-
+          env.RUN_FRONTEND == 'true' && github.ref == 'refs/heads/main' &&
+          steps.playwright-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ steps.playwright-cache.outputs.cache-primary-key }}
       - name: Format
         if: env.RUN_FRONTEND == 'true'
         run: pnpm format:check
