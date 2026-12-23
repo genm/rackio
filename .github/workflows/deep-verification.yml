@@ -55,7 +55,7 @@ jobs:
       - name: Install mutation and test tools
         uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
-          tool: cargo-mutants@27.1.0,cargo-nextest@0.9.140
+          tool: cargo-mutants@27.1.0,cargo-nextest@0.9.154
           fallback: none
       - name: Mutate and re-test
         env:
