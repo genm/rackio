@@ -117,6 +117,7 @@ async fn monitor_session(
         snapshot.node = node;
         snapshot.state = health.state;
         snapshot.details = health.details;
+        snapshot.pressures = health.pressures;
         apply_connection_path(snapshot, &record.endpoint_id, path, rtt_ms);
         snapshot.last_seen_ms = Some(rackio_core::wall_now_ms());
     }
@@ -287,6 +288,7 @@ async fn refresh_remote_state(
         .or_insert_with(|| RemoteMachineSnapshot::offline(record));
     snapshot.state = health.state;
     snapshot.details = health.details;
+    snapshot.pressures = health.pressures;
     apply_connection_path(snapshot, &record.endpoint_id, path, rtt_ms);
     Ok(())
 }

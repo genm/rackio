@@ -260,11 +260,13 @@ impl RemoteFleet {
             last_seen_ms: Some(rackio_core::wall_now_ms()),
             trend: TrendWindow::default(),
             details: vec![String::from("health_unknown")],
+            pressures: Vec::new(),
         };
         match client::get_health(&client).await {
             Ok(health) => {
                 snapshot.state = health.state;
                 snapshot.details = health.details;
+                snapshot.pressures = health.pressures;
             }
             Err(error) => {
                 tracing::warn!(

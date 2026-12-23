@@ -516,12 +516,36 @@ names the setting.
 
 #### Where a breach is visible
 
+The status item in the menu bar or taskbar names what is short, so it can be
+read without opening or hovering anything. Its icon becomes the resource's
+initial — **C**PU, **M**emory, **S**wap, **D**isk or **T**emperature — in the
+severity colour of the rule that was reached:
+
+| Icon | Meaning |
+| --- | --- |
+| coloured dot | nothing is short; the colour is the machine's state |
+| coloured letter on a dark square | the rule's level has been reached for three samples, nominally 6 s, but not yet for its whole window |
+| dark letter on a coloured square | the rule has fired |
+
+The middle row is an early sign only. The machine's state and notifications
+still wait for the rule, so a compile can light the icon without paging anyone.
+A rule with a window of three samples or fewer skips it. Where the OS shows text
+beside the icon (macOS and most Linux panels, not Windows) the item also carries
+the reading, such as `Disk 96%`, and `+1` when another resource is short too.
+
+These marks come from the monitored machine's own rules, so changing a level
+with `rackio alerts` changes them as well. A machine that is `stale`, `offline`,
+`auth_error` or `incompatible` shows that state instead of old readings. An
+agent older than protocol 1.2 does not publish what is short; its item shows its
+state as a dot, and the first line of its menu still gives the reason.
+
 The machine card shows the fullest filesystem; its disk tile names the mount,
 and **View history** opens a per-filesystem list of every mount the machine
 reported, fullest first. The tray submenu carries the same metrics as the card
 — CPU, memory, swap, the fullest filesystem by name, temperature, network rate
 and uptime — so the machine that raised an alert can be read without opening
-the window. A reading a machine cannot report is an em dash with no bar, never
+the window. The first line says why the machine is in its state, and the bar of
+each resource that is short takes that rule's colour. A reading a machine cannot report is an em dash with no bar, never
 a zero.
 
 #### Notifications in the desktop

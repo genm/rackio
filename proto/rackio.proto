@@ -111,6 +111,20 @@ message HealthSnapshot {
   bool storage_degraded = 3;
   bool remote_listener_degraded = 4;
   repeated string details = 5;
+  // Added in protocol 1.2. A peer on an older minor sends none, so an empty
+  // list does not prove that no resource is short.
+  repeated ResourcePressure pressures = 6;
+}
+
+// One resource at or past the level the machine's own alert rules set.
+message ResourcePressure {
+  // The rule metric, for example "disk_percent".
+  string metric = 1;
+  // NODE_STATE_WARNING or NODE_STATE_CRITICAL.
+  NodeState severity = 2;
+  // False while the breach has not yet lasted as long as its rule asks. Such an
+  // entry has changed neither the state nor any notification.
+  bool sustained = 3;
 }
 
 message HistoryQuery {
