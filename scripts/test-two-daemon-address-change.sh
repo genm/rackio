@@ -144,6 +144,14 @@ remote_field() {
   viewer fleet 2>/dev/null | jq -r ".data.remotes[0].$1"
 }
 
+# The registry's identity part: last-known metrics refresh independently of it.
+# `direct_addresses` is compared as a set with duplicates kept, because the
+# viewer puts the address it just observed first (`merged_direct_addresses`), so
+# the order follows whichever path was selected.
+registered_identity() {
+  jq -S 'map_values(del(.last_snapshot) | .direct_addresses |= sort)' "$registry"
+}
+
 # The viewer derives stale/offline from its own last-seen clock, so recovery is
 # only proven by a metric sequence that moved past the one seen before the
 # restart.
@@ -223,8 +231,7 @@ fleet="$(wait_for_remote_sample)"
 endpoint_id="$(jq -r '.data.remotes[0].endpoint_id' <<<"$fleet")"
 paired_sequence="$(jq -r '.data.remotes[0].latest.sequence' <<<"$fleet")"
 registry="$integration_root/viewer/data/monitored-machines.json"
-# Last-known metrics refresh independently of the registered identity.
-paired_registry="$(jq -S 'map_values(del(.last_snapshot))' "$registry")"
+paired_registry="$(registered_identity)"
 
 # 1. A monitored daemon restart on its configured port recovers on its own.
 stop_server
@@ -250,7 +257,7 @@ fi
 rackio_assert_ne "the recovered path reports an RTT" "$recovered_rtt" "null"
 rackio_assert_ne "the recovered sample reports last_seen_ms" "$recovered_last_seen" "null"
 rackio_assert_eq "a restart does not change the registered identity" \
-  "$(jq -S 'map_values(del(.last_snapshot))' "$registry")" "$paired_registry"
+  "$(registered_identity)" "$paired_registry"
 
 # 2. An address this viewer cannot follow stays visibly offline, keeps the last
 #    known values, and says what to do about it.
