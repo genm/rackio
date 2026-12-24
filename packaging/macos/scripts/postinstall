@@ -1,6 +1,9 @@
 #!/bin/sh
 set -eu
 
+# Set only by the repository installer test; Installer.app never passes it.
+root="${_RACKIO_ROOT:-}"
+
 if ! dscl . -read /Groups/_rackio-viewers >/dev/null 2>&1; then
   next_gid="$(dscl . -list /Groups PrimaryGroupID | awk '$2 >= 400 && $2 < 500 { used[$2] = 1 } END { for (id = 499; id >= 400; id--) if (!used[id]) { print id; exit } }')"
   [ -n "$next_gid" ] || {
@@ -29,25 +32,27 @@ if ! dscl . -read /Users/_rackio >/dev/null 2>&1; then
 fi
 
 install -d -o _rackio -g _rackio-viewers -m 0750 \
-  "/Library/Preferences/Rackio" \
-  "/Library/Application Support/Rackio" \
-  "/Library/Application Support/Rackio/state" \
-  "/Library/Application Support/Rackio/run" \
-  "/Library/Logs/Rackio"
+  "$root/Library/Preferences/Rackio" \
+  "$root/Library/Application Support/Rackio" \
+  "$root/Library/Application Support/Rackio/state" \
+  "$root/Library/Application Support/Rackio/run" \
+  "$root/Library/Logs/Rackio"
 # 0750: the viewer group traverses this directory to reach the 0660 socket.
 # Group write would let a viewer unlink the socket and bind their own in its
 # place, and every later client — including root — would connect to it.
-chmod 0750 "/Library/Application Support/Rackio/run"
-console_user="$(stat -f %Su /dev/console)"
-if [ "$console_user" != "root" ] && [ "$console_user" != "_rackio" ]; then
-  dseditgroup -o edit -a "$console_user" -t user _rackio-viewers
+chmod 0750 "$root/Library/Application Support/Rackio/run"
+# The person installing over SSH is not the one at the screen, so the script
+# installer names them; the package falls back to the console user.
+viewer_user="${RACKIO_VIEWER_USER:-$(stat -f %Su /dev/console)}"
+if [ "$viewer_user" != "root" ] && [ "$viewer_user" != "_rackio" ]; then
+  dseditgroup -o edit -a "$viewer_user" -t user _rackio-viewers
 fi
-chown root:wheel /usr/local/bin/rackio /Library/LaunchDaemons/dev.rackio.agent.plist
-chmod 0755 /usr/local/bin/rackio
-chmod 0644 /Library/LaunchDaemons/dev.rackio.agent.plist
+chown root:wheel "$root/usr/local/bin/rackio" "$root/Library/LaunchDaemons/dev.rackio.agent.plist"
+chmod 0755 "$root/usr/local/bin/rackio"
+chmod 0644 "$root/Library/LaunchDaemons/dev.rackio.agent.plist"
 
-launchctl bootstrap system /Library/LaunchDaemons/dev.rackio.agent.plist
+launchctl bootstrap system "$root/Library/LaunchDaemons/dev.rackio.agent.plist"
 launchctl enable system/dev.rackio.agent
 launchctl kickstart -k system/dev.rackio.agent
-echo "Sign out and back in before using the Rackio tray as $console_user."
+echo "Sign out and back in before using the Rackio tray as $viewer_user."
 exit 0

@@ -36,6 +36,10 @@ operator verifies its displayed fingerprint through an independent channel.
 - SSH bootstrap uses non-interactive SSH/SCP with strict host-key checking
   after explicit fingerprint confirmation. It uploads a locally selected
   archive and does not transfer the SSH private key or capture a password.
+- The macOS script installer opens the application firewall for the installed
+  agent binary only, says so in its result, and offers `--no-firewall`. An
+  unpaired host can then reach the agent's port, as it already can on a machine
+  without a firewall; the endpoint allowlist still decides what it may read.
 
 ## Relay visibility
 
