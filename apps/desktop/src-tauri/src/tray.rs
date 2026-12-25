@@ -468,11 +468,15 @@ fn update_fleet_tray(app: &AppHandle, nodes: &[TrayNodeSnapshot]) {
     // The menu keeps the fleet's own order: sorting it would move rows under
     // the pointer of an operator reading an open menu.
     let sections: Vec<TraySection> = nodes.iter().map(tray_section).collect();
+    let mut tooltip = fleet_tooltip(&ranked);
+    if cfg!(windows) {
+        tooltip = windows_tooltip(&tooltip);
+    }
     if let Err(error) = upsert_tray(
         app,
         machine_icon(lead),
         &fleet_title(&ranked),
-        &fleet_tooltip(&ranked),
+        &tooltip,
         &sections,
     ) {
         tracing::error!(%error, "Could not show the fleet in the tray");
@@ -530,12 +534,7 @@ fn fleet_title(ranked: &[&TrayNodeSnapshot]) -> String {
 /// One line per machine, most urgent first.
 fn fleet_tooltip(ranked: &[&TrayNodeSnapshot]) -> String {
     let lines: Vec<String> = ranked.iter().map(|node| tray_tooltip(node)).collect();
-    let tooltip = lines.join("\n");
-    if cfg!(windows) {
-        windows_tooltip(&tooltip)
-    } else {
-        tooltip
-    }
+    lines.join("\n")
 }
 
 /// Windows holds 128 UTF-16 units including the terminator, and the tray
