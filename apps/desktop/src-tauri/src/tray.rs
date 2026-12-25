@@ -481,12 +481,14 @@ fn update_fleet_tray(app: &AppHandle, nodes: &[TrayNodeSnapshot]) {
 
 /// How much this machine needs an operator; zero is not at all.
 ///
-/// The dashboard's state order, except that `critical` comes before the
-/// unreachable states. A laptop that is simply switched off can stay `offline`
-/// for days, and it must not hide a disk that is filling up somewhere else.
+/// The dashboard's state order, except that `critical`, and any machine with a
+/// fired rule to show, come before the unreachable states. A laptop that is
+/// simply switched off can stay `offline` for days, and it must not hide a disk
+/// that is filling up somewhere else.
 fn urgency(node: &TrayNodeSnapshot) -> u8 {
     match node.state.as_str() {
-        "critical" => 6,
+        "critical" => 7,
+        "warning" | "degraded" if shortages(node).iter().any(|shortage| shortage.sustained) => 6,
         "offline" | "auth_error" | "incompatible" => 5,
         "stale" => 4,
         "warning" => 2,
@@ -1303,14 +1305,18 @@ mod tests {
         nodes.push(named("O", "offline", full_disk()));
         // An unreachable machine's old reading is not shown as current.
         assert_eq!(title(&nodes), "O +2");
-        // A machine left switched off must not hide a disk filling up.
+        // A machine left switched off must not hide a disk filling up, at
+        // either severity.
+        let filling = vec![pressure("disk_percent", "warning", true)];
+        nodes.push(named("F", "warning", filling));
+        assert_eq!(title(&nodes), "F 96% +3");
         nodes.push(named("C", "critical", full_disk()));
-        assert_eq!(title(&nodes), "C 96% +3");
+        assert_eq!(title(&nodes), "C 96% +4");
         let tooltip = fleet_tooltip(&by_urgency(&nodes));
         assert!(tooltip.starts_with("C · Critical · Disk 96%"), "{tooltip}");
         // Equals keep the fleet's order instead of alternating.
         nodes.push(named("D", "critical", full_disk()));
-        assert_eq!(title(&nodes), "C 96% +4");
+        assert_eq!(title(&nodes), "C 96% +5");
     }
 
     #[test]

@@ -520,10 +520,10 @@ names the setting.
 The whole rack shares one status item in the menu bar or taskbar, so it takes
 the same room for one machine or twenty. While every machine is healthy it is a
 green dot and nothing else. Otherwise its icon is that of the machine that needs
-attention most: `critical` first, then the unreachable states, `stale`,
-`degraded`, `warning`, and last a healthy machine with an early sign. `critical`
-comes before `offline` so that a laptop left switched off cannot hide a disk
-filling up elsewhere.
+attention most: `critical` first, then any other machine with a fired rule, the
+unreachable states, `stale`, `degraded`, `warning`, and last a healthy machine
+with an early sign. Fired rules come before `offline` so that a laptop left
+switched off cannot hide a disk filling up elsewhere.
 
 When that machine is short of something, the icon is the resource's initial —
 **C**PU, **M**emory, **S**wap, **D**isk or **T**emperature — in the severity
