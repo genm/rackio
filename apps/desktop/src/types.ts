@@ -67,7 +67,7 @@ export interface FleetNode {
   endpointId?: string;
   name: string;
   /**
-   * The one glyph this machine's menu-bar item shows, resolved by the desktop
+   * The one glyph that names this machine in the menu bar, resolved by the desktop
    * shell: the operator's chosen icon, or the first letter of the name.
    */
   trayLabel: string;

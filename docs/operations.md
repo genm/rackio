@@ -517,28 +517,46 @@ names the setting.
 
 #### Where a breach is visible
 
-The status item in the menu bar or taskbar names what is short, so it can be
-read without opening or hovering anything. Its icon becomes the resource's
-initial — **C**PU, **M**emory, **S**wap, **D**isk or **T**emperature — in the
-severity colour of the rule that was reached:
+The whole rack shares one status item in the menu bar or taskbar, so it takes
+the same room for one machine or twenty. While every machine is healthy it is a
+green dot and nothing else. Otherwise its icon is that of the machine that needs
+attention most: `critical` first, then the unreachable states, `stale`,
+`degraded`, `warning`, and last a healthy machine with an early sign. `critical`
+comes before `offline` so that a laptop left switched off cannot hide a disk
+filling up elsewhere.
+
+When that machine is short of something, the icon is the resource's initial —
+**C**PU, **M**emory, **S**wap, **D**isk or **T**emperature — in the severity
+colour of the rule that was reached:
 
 | Icon | Meaning |
 | --- | --- |
-| coloured dot | nothing is short; the colour is the machine's state |
+| dot | every machine is healthy |
+| triangle | `warning` or `degraded` |
+| ring | `stale` |
+| cross | `critical`, `offline`, `auth_error`, `incompatible`, or the local agent is unavailable |
+| question mark | a state this version of the desktop does not know |
 | coloured letter on a dark square | the rule's level has been reached for three samples, nominally 6 s, but not yet for its whole window |
 | dark letter on a coloured square | the rule has fired |
 
 The middle row is an early sign only. The machine's state and notifications
 still wait for the rule, so a compile can light the icon without paging anyone.
-A rule with a window of three samples or fewer skips it. Where the OS shows text
-beside the icon (macOS and most Linux panels, not Windows) the item also carries
-the reading, such as `Disk 96%`, and `+1` when another resource is short too.
+A rule with a window of three samples or fewer skips it.
+
+Where the OS shows text beside the icon (macOS and most Linux panels, not
+Windows), a machine that needs attention also gets its badge, the reading that
+is short, and the number of other machines that need attention: a **D** icon
+with `S 96% +1` is machine S with its disk at 96 %, and one more machine to look
+at. A cross with no text is the local agent itself. The badge is the name's
+initial, or the **Menu bar icon** chosen on the machine's card. The tooltip has
+a line for each machine, most urgent first, as far as the OS has room, and the
+menu lists every machine in full.
 
 These marks come from the monitored machine's own rules, so changing a level
 with `rackio alerts` changes them as well. A machine that is `stale`, `offline`,
 `auth_error` or `incompatible` shows that state instead of old readings. An
-agent older than protocol 1.2 does not publish what is short; its item shows its
-state as a dot, and the first line of its menu still gives the reason.
+agent older than protocol 1.2 does not publish what is short; the icon shows its
+state instead, and the first line of its menu still gives the reason.
 
 The machine card shows the fullest filesystem; its disk tile names the mount,
 and **View history** opens a per-filesystem list of every mount the machine
