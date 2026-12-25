@@ -2,11 +2,7 @@
 
 use crate::{load_fleet_snapshot, tray_badges::TrayBadges};
 use serde::Deserialize;
-use std::{
-    collections::{HashMap, HashSet},
-    sync::Mutex,
-    time::Duration,
-};
+use std::{sync::Mutex, time::Duration};
 use tauri::{
     AppHandle, Manager, Runtime,
     image::Image,
@@ -14,16 +10,19 @@ use tauri::{
     tray::TrayIconBuilder,
 };
 
+/// The one status item. The whole rack shares it, so its width does not grow
+/// with the number of machines.
+const TRAY_ID: &str = "rackio-status";
+
+/// The items of the menu currently attached to the status item.
 pub(crate) struct TrayRegistry<R: Runtime = tauri::Wry> {
-    machine_ids: Mutex<HashSet<String>>,
-    menus: Mutex<HashMap<String, TrayMenuState<R>>>,
+    menu: Mutex<Option<TrayMenuState<R>>>,
 }
 
 impl<R: Runtime> Default for TrayRegistry<R> {
     fn default() -> Self {
         Self {
-            machine_ids: Mutex::default(),
-            menus: Mutex::default(),
+            menu: Mutex::default(),
         }
     }
 }
@@ -64,10 +63,9 @@ struct TrayFleetSnapshot {
 
 #[derive(Debug, Deserialize)]
 struct TrayNodeSnapshot {
-    id: String,
     name: String,
-    /// The one glyph this machine's status item shows, resolved by
-    /// `tray_badges` (the operator's icon, or the name's initial).
+    /// The one glyph that stands for this machine on the status item, resolved
+    /// by `tray_badges` (the operator's icon, or the name's initial).
     #[serde(rename = "trayLabel")]
     tray_label: String,
     state: String,
@@ -159,18 +157,34 @@ impl Resource {
         }
     }
 
-    /// The short reading shown beside the machine's badge, such as `Disk 96%`.
-    fn reading(self, node: &TrayNodeSnapshot) -> String {
+    const fn name(self) -> &'static str {
         match self {
-            Self::Cpu => format!("CPU {}", percentage_label(node.cpu_percent)),
-            Self::Memory => format!("Memory {}", memory_percentage_label(node)),
-            Self::Swap => format!("Swap {}", swap_percentage_label(node)),
-            Self::Disk => format!("Disk {}", disk_percentage_label(node)),
+            Self::Cpu => "CPU",
+            Self::Memory => "Memory",
+            Self::Swap => "Swap",
+            Self::Disk => "Disk",
+            Self::Temperature => "Temperature",
+        }
+    }
+
+    /// The bare figure, such as `96%`, for a place where the icon already names
+    /// the resource.
+    fn value(self, node: &TrayNodeSnapshot) -> String {
+        match self {
+            Self::Cpu => percentage_label(node.cpu_percent),
+            Self::Memory => memory_percentage_label(node),
+            Self::Swap => swap_percentage_label(node),
+            Self::Disk => disk_percentage_label(node),
             Self::Temperature => node.temperature.as_ref().map_or_else(
-                || String::from("Temperature —"),
-                |temperature| format!("Temperature {:.0} °C", temperature.celsius),
+                || String::from("—"),
+                |temperature| format!("{:.0} °C", temperature.celsius),
             ),
         }
+    }
+
+    /// The named reading, such as `Disk 96%`.
+    fn reading(self, node: &TrayNodeSnapshot) -> String {
+        format!("{} {}", self.name(), self.value(node))
     }
 }
 
@@ -244,16 +258,6 @@ struct TraySection {
     link: String,
 }
 
-#[derive(Debug, PartialEq, Eq)]
-struct TrayMachineMenu {
-    title: String,
-    section: TraySection,
-}
-
-fn machine_tray_id(node: &TrayNodeSnapshot) -> String {
-    format!("machine-{}", node.id)
-}
-
 /// Neutral fill for sections that have no live machine behind them (daemon
 /// fallback, unknown state). Matches the `stale` grey.
 const NEUTRAL_COLOR: [u8; 4] = [164, 173, 168, 255];
@@ -261,15 +265,16 @@ const HEALTHY_COLOR: [u8; 4] = [84, 217, 139, 255];
 const WARNING_COLOR: [u8; 4] = [230, 189, 89, 255];
 const CRITICAL_COLOR: [u8; 4] = [255, 111, 103, 255];
 
-fn tray_state_color(state: &str) -> Result<[u8; 4], String> {
+fn tray_state_color(state: &str) -> [u8; 4] {
     match state {
-        "healthy" => Ok(HEALTHY_COLOR),
-        "warning" | "degraded" => Ok(WARNING_COLOR),
-        "stale" => Ok(NEUTRAL_COLOR),
+        "healthy" => HEALTHY_COLOR,
+        "warning" | "degraded" => WARNING_COLOR,
         "critical" | "offline" | "auth_error" | "incompatible" | "daemon_unavailable" => {
-            Ok(CRITICAL_COLOR)
+            CRITICAL_COLOR
         }
-        _ => Err(String::from("Unknown fleet state for tray icon.")),
+        // `stale`, and any state this viewer does not know: never a colour that
+        // claims a verdict.
+        _ => NEUTRAL_COLOR,
     }
 }
 
@@ -393,210 +398,182 @@ fn update_tray_menu<R: Runtime>(menu: &TrayMenuState<R>, sections: &[TraySection
     true
 }
 
-fn upsert_tray<R: Runtime, F>(
+fn upsert_tray<R: Runtime>(
     app: &AppHandle<R>,
-    id: &str,
     icon: Image<'static>,
     title: &str,
     tooltip: &str,
     sections: &[TraySection],
-    menu_builder: F,
-) -> Result<(), String>
-where
-    F: FnOnce() -> Result<(Menu<R>, TrayMenuState<R>), String>,
-{
-    if let Some(tray) = app.tray_by_id(id) {
+) -> Result<(), String> {
+    let build_menu =
+        || tray_menu(app, sections).map_err(|error| format!("Could not build tray menu: {error}"));
+    let registry = app.state::<TrayRegistry<R>>();
+    let remember = |menu_state| {
+        if let Ok(mut menu) = registry.menu.lock() {
+            *menu = Some(menu_state);
+        }
+    };
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
         tray.set_icon(Some(icon))
             .map_err(|error| format!("Could not update the tray icon: {error}"))?;
-        tray.set_title(Some(title.to_owned()))
+        tray.set_title(Some(title))
             .map_err(|error| format!("Could not update the tray title: {error}"))?;
-        tray.set_tooltip(Some(tooltip.to_owned()))
+        tray.set_tooltip(Some(tooltip))
             .map_err(|error| format!("Could not update the tray tooltip: {error}"))?;
-        let registry = app.state::<TrayRegistry<R>>();
-        let existing_menu = registry
-            .menus
-            .lock()
-            .ok()
-            .and_then(|menus| menus.get(id).cloned());
+        let existing_menu = registry.menu.lock().ok().and_then(|menu| menu.clone());
         // Updating menu items in place keeps an open macOS NSMenu alive.
         // Replacing the menu causes AppKit to dismiss it on the next poll, so
-        // only rebuild when the section shape no longer matches.
-        let updated_in_place = existing_menu.is_some_and(|menu| update_tray_menu(&menu, sections));
-        if !updated_in_place {
-            let (menu, menu_state) = menu_builder()?;
+        // only rebuild when the section shape no longer matches: a machine was
+        // paired or removed, or the agent came or went.
+        if !existing_menu.is_some_and(|menu| update_tray_menu(&menu, sections)) {
+            let (menu, menu_state) = build_menu()?;
             tray.set_menu(Some(menu))
                 .map_err(|error| format!("Could not update the tray menu: {error}"))?;
-            if let Ok(mut menus) = registry.menus.lock() {
-                menus.insert(id.to_owned(), menu_state);
-            }
+            remember(menu_state);
         }
         return Ok(());
     }
 
-    let (menu, menu_state) = menu_builder()?;
-    let builder = TrayIconBuilder::with_id(id)
-        // The state colour is the signal, so the icon is deliberately not a
-        // template image (the default); `icon_templated` would let macOS
+    let (menu, menu_state) = build_menu()?;
+    TrayIconBuilder::with_id(TRAY_ID)
+        // The state colour is part of the signal, so the icon is deliberately
+        // not a template image (the default); `icon_templated` would let macOS
         // recolour it to monochrome.
         .icon(icon)
         .title(title)
         .tooltip(tooltip)
         .menu(&menu)
         .show_menu_on_left_click(true)
-        .on_menu_event(|app, event| tray_event_handler(app, &event));
-    builder
+        .on_menu_event(|app, event| tray_event_handler(app, &event))
         .build(app)
-        .map(|_| {
-            if let Ok(mut menus) = app.state::<TrayRegistry<R>>().menus.lock() {
-                menus.insert(id.to_owned(), menu_state);
-            }
-        })
-        .map_err(|error| format!("Could not create tray icon {id}: {error}"))
+        .map_err(|error| format!("Could not create the tray icon: {error}"))?;
+    remember(menu_state);
+    Ok(())
 }
 
+/// Show a condition of the agent itself, with no machine to name. The message
+/// goes in the tooltip and the menu; the icon alone marks the menu bar.
 fn update_status_tray(app: &AppHandle, state: &str, message: &str) {
-    let Ok(color) = tray_state_color(state) else {
+    let sections = [status_section(message)];
+    if let Err(error) = upsert_tray(app, state_icon(state), "", message, &sections) {
+        tracing::error!(%error, "Could not show the agent status in the tray");
+    }
+}
+
+fn update_fleet_tray(app: &AppHandle, nodes: &[TrayNodeSnapshot]) {
+    let ranked = by_urgency(nodes);
+    let Some(lead) = ranked.first() else {
         return;
     };
-    let registry = app.state::<TrayRegistry>();
-    let ids = registry
-        .machine_ids
-        .lock()
-        .map_or_default(|ids| ids.iter().cloned().collect::<Vec<_>>());
-    if ids.is_empty() {
-        let sections = vec![status_section(message)];
-        if upsert_tray(
-            app,
-            "rackio-status",
-            state_icon(color),
-            message,
-            message,
-            &sections,
-            || {
-                tray_menu(app, &sections)
-                    .map_err(|error| format!("Could not build tray menu: {error}"))
-            },
-        )
-        .is_ok()
-            && let Ok(mut ids) = registry.machine_ids.lock()
-        {
-            ids.insert(String::from("rackio-status"));
-        }
-        return;
+    // The menu keeps the fleet's own order: sorting it would move rows under
+    // the pointer of an operator reading an open menu.
+    let sections: Vec<TraySection> = nodes.iter().map(tray_section).collect();
+    let mut tooltip = fleet_tooltip(&ranked);
+    if cfg!(windows) {
+        tooltip = windows_tooltip(&tooltip);
     }
-
-    // Keep existing status items alive on macOS. Removing an NSStatusItem while
-    // AppKit is processing a daemon transition can block the event loop, so a
-    // degraded state is rendered in-place and remains observable.
-    for id in ids {
-        let sections = vec![status_section(message)];
-        let _ = upsert_tray(
-            app,
-            &id,
-            state_icon(color),
-            message,
-            message,
-            &sections,
-            || {
-                tray_menu(app, &sections)
-                    .map_err(|error| format!("Could not build tray menu: {error}"))
-            },
-        );
+    if let Err(error) = upsert_tray(
+        app,
+        machine_icon(lead),
+        &fleet_title(&ranked),
+        &tooltip,
+        &sections,
+    ) {
+        tracing::error!(%error, "Could not show the fleet in the tray");
     }
 }
 
-fn update_machine_trays(app: &AppHandle, snapshot: &TrayFleetSnapshot) {
-    let registry = app.state::<TrayRegistry>();
-    let registered_ids = registry
-        .machine_ids
-        .lock()
-        .map_or_default(|ids| ids.clone());
-    let status_slot =
-        registered_ids.contains("rackio-status") && app.tray_by_id("rackio-status").is_some();
-    let fleet_sections = fleet_tray_sections(&snapshot.nodes);
-    let mut active_ids = HashSet::new();
-    for (index, node) in snapshot.nodes.iter().enumerate() {
-        let id = if index == 0 && status_slot {
-            String::from("rackio-status")
-        } else {
-            machine_tray_id(node)
-        };
-        let machine = tray_machine_menu(node);
-        let is_primary_machine = index == 0;
-        // Every item, the primary included, titles only its own machine: each
-        // machine already has an item, so repeating the whole rack in the
-        // primary's title only doubled the menu-bar width.
-        let title = tray_node_status(node);
-        let sections = if is_primary_machine {
-            fleet_sections.clone()
-        } else {
-            vec![machine.section.clone()]
-        };
-        // An unknown state fails closed: the item keeps what it last showed.
-        let _ = machine_icon(node).and_then(|icon| {
-            upsert_tray(app, &id, icon, &title, &machine.title, &sections, || {
-                tray_menu(app, &sections)
-                    .map_err(|error| format!("Could not build tray menu: {error}"))
-            })
-        });
-        active_ids.insert(id);
-    }
-
-    // This runs on Tauri's main thread (see `dispatch_tray_update`), which is
-    // where AppKit requires status-item mutation. Retiring an item is a
-    // response to a deliberate fleet change, not to a poll-to-poll wobble, so
-    // it does not churn an open NSMenu the way a periodic rebuild would.
-    for id in retired_tray_ids(&registered_ids, &active_ids) {
-        app.remove_tray_by_id(&id);
-        if let Ok(mut menus) = registry.menus.lock() {
-            menus.remove(&id);
-        }
-    }
-    if let Ok(mut ids) = registry.machine_ids.lock() {
-        *ids = active_ids;
-    }
-}
-
-/// Tray ids to drop because the machine left the fleet.
+/// How much this machine needs an operator; zero is not at all.
 ///
-/// A connected agent reports every paired machine, including unreachable ones,
-/// which keep their tray item and degrade in place through their own `state`
-/// (and, when the agent itself is gone, through `update_status_tray`). An id
-/// that disappears from a connected agent's snapshot therefore means explicit
-/// removal — an unpaired machine. Relabelling it "Unavailable" and re-adding it
-/// to the registry, as this once did, made a removal indistinguishable from an
-/// outage and kept the item for the process lifetime.
-fn retired_tray_ids(registered: &HashSet<String>, active: &HashSet<String>) -> Vec<String> {
-    registered.difference(active).cloned().collect()
+/// The dashboard's state order, except that `critical`, and any machine with a
+/// fired rule to show, come before the unreachable states. A laptop that is
+/// simply switched off can stay `offline` for days, and it must not hide a disk
+/// that is filling up somewhere else.
+fn urgency(node: &TrayNodeSnapshot) -> u8 {
+    match node.state.as_str() {
+        "critical" => 7,
+        "warning" | "degraded" if shortages(node).iter().any(|shortage| shortage.sustained) => 6,
+        "offline" | "auth_error" | "incompatible" => 5,
+        "stale" => 4,
+        "warning" => 2,
+        // An early sign, before the rule has fired.
+        "healthy" => u8::from(!shortages(node).is_empty()),
+        // `degraded`, and a state this viewer does not know: not known healthy.
+        _ => 3,
+    }
 }
 
-fn fleet_tray_sections(nodes: &[TrayNodeSnapshot]) -> Vec<TraySection> {
-    nodes
-        .iter()
-        .map(|node| tray_machine_menu(node).section)
+/// The machines, most urgent first; equals keep the fleet's order, so the
+/// status item does not alternate between them.
+fn by_urgency(nodes: &[TrayNodeSnapshot]) -> Vec<&TrayNodeSnapshot> {
+    let mut ranked: Vec<&TrayNodeSnapshot> = nodes.iter().collect();
+    ranked.sort_by_key(|node| std::cmp::Reverse(urgency(node)));
+    ranked
+}
+
+/// The text beside the icon: none while every machine is healthy, so the rack
+/// takes one icon's width until there is something to act on.
+///
+/// Then it says what the icon cannot: which machine, how short, and how many
+/// other machines need attention (`S 96% +1`).
+fn fleet_title(ranked: &[&TrayNodeSnapshot]) -> String {
+    let attention = ranked.iter().filter(|node| urgency(node) > 0).count();
+    let Some(lead) = ranked.first().filter(|_| attention > 0) else {
+        return String::new();
+    };
+    let mut parts = vec![lead.tray_label.clone()];
+    if let Some(shortage) = shortages(lead).first() {
+        parts.push(shortage.resource.value(lead));
+    }
+    if attention > 1 {
+        parts.push(format!("+{}", attention - 1));
+    }
+    parts.join(" ")
+}
+
+/// One line per machine, most urgent first.
+fn fleet_tooltip(ranked: &[&TrayNodeSnapshot]) -> String {
+    let lines: Vec<String> = ranked.iter().map(|node| tray_tooltip(node)).collect();
+    lines.join("\n")
+}
+
+/// Windows holds 128 UTF-16 units including the terminator, and the tray
+/// library copies a longer text without one. Cut it here, visibly; the menu
+/// has the rest.
+fn windows_tooltip(tooltip: &str) -> String {
+    const MAX_UNITS: usize = 127;
+    if tooltip.encode_utf16().count() <= MAX_UNITS {
+        return tooltip.to_owned();
+    }
+    let mut units = '…'.len_utf16();
+    let mut cut: String = tooltip
+        .chars()
+        .take_while(|character| {
+            units += character.len_utf16();
+            units <= MAX_UNITS
+        })
+        .collect();
+    cut.push('…');
+    cut
+}
+
+/// Peer-supplied text on one line, whatever the peer sent.
+fn one_line(text: &str) -> String {
+    text.chars()
+        .map(|character| {
+            if character.is_control() {
+                ' '
+            } else {
+                character
+            }
+        })
         .collect()
 }
 
-fn tray_node_status(node: &TrayNodeSnapshot) -> String {
-    // Keep the status item narrow enough that multiple machines remain visible
-    // beside other menu-bar extras: one glyph for the machine, one for its
-    // state. Only a machine that is short of something earns more width, and
-    // then only for the most urgent resource; the menu names the rest.
-    let status = format!("{} {}", node.tray_label, tray_state_symbol(&node.state));
-    let shortages = shortages(node);
-    match shortages.as_slice() {
-        [] => status,
-        [first] => format!("{status} {}", first.resource.reading(node)),
-        [first, rest @ ..] => {
-            format!("{status} {} +{}", first.resource.reading(node), rest.len())
-        }
-    }
-}
-
-/// What this machine's status item says when hovered.
+/// This machine's line in the tooltip.
 ///
-/// What is short comes right after the name: Windows cuts a tooltip at 128
-/// characters, and a cut must not take the reason with it.
+/// What is short comes right after the name, so a cut does not take the reason
+/// with it.
 fn tray_tooltip(node: &TrayNodeSnapshot) -> String {
     let mut resources: Vec<Resource> = Vec::new();
     for resource in shortages(node)
@@ -608,7 +585,10 @@ fn tray_tooltip(node: &TrayNodeSnapshot) -> String {
             resources.push(resource);
         }
     }
-    let mut parts = vec![node.name.clone(), tray_state_label(&node.state).to_owned()];
+    let mut parts = vec![
+        one_line(&node.name),
+        tray_state_label(&node.state).to_owned(),
+    ];
     parts.extend(resources.iter().map(|resource| resource.reading(node)));
     parts.join(" · ")
 }
@@ -622,18 +602,7 @@ fn reason_label(node: &TrayNodeSnapshot) -> String {
     /// shows it whole.
     const MAX_CHARS: usize = 120;
     if let Some(detail) = node.detail.as_deref().filter(|detail| !detail.is_empty()) {
-        // One line, whatever the peer sent.
-        let line: String = detail
-            .chars()
-            .map(|character| {
-                if character.is_control() {
-                    ' '
-                } else {
-                    character
-                }
-            })
-            .take(MAX_CHARS)
-            .collect();
+        let line: String = one_line(detail).chars().take(MAX_CHARS).collect();
         return if detail.chars().count() > MAX_CHARS {
             format!("{line}…")
         } else {
@@ -669,72 +638,65 @@ fn resource_color(node: &TrayNodeSnapshot, resource: Resource) -> [u8; 4] {
     {
         return HEALTHY_COLOR;
     }
-    // An unknown state never reaches the screen; see `machine_icon`.
-    tray_state_color(&node.state).unwrap_or(NEUTRAL_COLOR)
+    tray_state_color(&node.state)
 }
 
-fn tray_machine_menu(node: &TrayNodeSnapshot) -> TrayMachineMenu {
-    TrayMachineMenu {
-        title: tray_tooltip(node),
-        section: TraySection {
-            header: format!(
-                "{} {} — {}",
-                tray_state_symbol(&node.state),
-                node.name,
-                tray_state_label(&node.state)
-            ),
-            gauges: vec![
-                TrayGauge {
-                    text: reason_label(node),
-                    fill_basis_points: None,
-                    color: NEUTRAL_COLOR,
+fn tray_section(node: &TrayNodeSnapshot) -> TraySection {
+    TraySection {
+        header: format!(
+            "{} {} — {}",
+            tray_state_symbol(&node.state),
+            node.name,
+            tray_state_label(&node.state)
+        ),
+        gauges: vec![
+            TrayGauge {
+                text: reason_label(node),
+                fill_basis_points: None,
+                color: NEUTRAL_COLOR,
+            },
+            TrayGauge {
+                text: format!("CPU {}", percentage_label(node.cpu_percent)),
+                fill_basis_points: percent_basis_points(node.cpu_percent),
+                color: resource_color(node, Resource::Cpu),
+            },
+            TrayGauge {
+                text: format!("Memory {}", memory_percentage_label(node)),
+                fill_basis_points: ratio_basis_points(
+                    node.memory_used_bytes,
+                    node.memory_total_bytes,
+                ),
+                color: resource_color(node, Resource::Memory),
+            },
+            swap_gauge(node),
+            TrayGauge {
+                // Named, because the figure is the fullest filesystem out
+                // of several and the alert an operator saw names a mount.
+                text: match node.disk_mount.as_deref() {
+                    Some(mount) => format!("Disk {} {mount}", disk_percentage_label(node)),
+                    None => format!("Disk {}", disk_percentage_label(node)),
                 },
-                TrayGauge {
-                    text: format!("CPU {}", percentage_label(node.cpu_percent)),
-                    fill_basis_points: percent_basis_points(node.cpu_percent),
-                    color: resource_color(node, Resource::Cpu),
-                },
-                TrayGauge {
-                    text: format!("Memory {}", memory_percentage_label(node)),
-                    fill_basis_points: ratio_basis_points(
-                        node.memory_used_bytes,
-                        node.memory_total_bytes,
-                    ),
-                    color: resource_color(node, Resource::Memory),
-                },
-                swap_gauge(node),
-                TrayGauge {
-                    // Named, because the figure is the fullest filesystem out
-                    // of several and the alert an operator saw names a mount.
-                    text: match node.disk_mount.as_deref() {
-                        Some(mount) => format!("Disk {} {mount}", disk_percentage_label(node)),
-                        None => format!("Disk {}", disk_percentage_label(node)),
-                    },
-                    fill_basis_points: ratio_basis_points(
-                        node.disk_used_bytes,
-                        node.disk_total_bytes,
-                    ),
-                    color: resource_color(node, Resource::Disk),
-                },
-                temperature_gauge(node),
-                // No bar: a transfer rate and a boot time have no ceiling to
-                // fill against, and inventing one would imply a limit the
-                // machine never reported. They are here because the tray is
-                // where an operator looks first, and "is it moving traffic?"
-                // and "did it reboot?" are read at a glance.
-                TrayGauge {
-                    text: format!("Net {}", network_label(node)),
-                    fill_basis_points: None,
-                    color: NEUTRAL_COLOR,
-                },
-                TrayGauge {
-                    text: format!("Uptime {}", uptime_label(node.uptime_seconds)),
-                    fill_basis_points: None,
-                    color: NEUTRAL_COLOR,
-                },
-            ],
-            link: link_label(node),
-        },
+                fill_basis_points: ratio_basis_points(node.disk_used_bytes, node.disk_total_bytes),
+                color: resource_color(node, Resource::Disk),
+            },
+            temperature_gauge(node),
+            // No bar: a transfer rate and a boot time have no ceiling to
+            // fill against, and inventing one would imply a limit the
+            // machine never reported. They are here because the tray is
+            // where an operator looks first, and "is it moving traffic?"
+            // and "did it reboot?" are read at a glance.
+            TrayGauge {
+                text: format!("Net {}", network_label(node)),
+                fill_basis_points: None,
+                color: NEUTRAL_COLOR,
+            },
+            TrayGauge {
+                text: format!("Uptime {}", uptime_label(node.uptime_seconds)),
+                fill_basis_points: None,
+                color: NEUTRAL_COLOR,
+            },
+        ],
+        link: link_label(node),
     }
 }
 
@@ -956,8 +918,8 @@ fn tray_state_label(state: &str) -> &str {
         "offline" => "Offline",
         "auth_error" => "Authentication error",
         "incompatible" => "Incompatible agent",
-        "daemon_unavailable" => "Agent unavailable",
-        _ => "Degraded",
+        "degraded" => "Degraded",
+        _ => "Unknown state",
     }
 }
 
@@ -978,8 +940,8 @@ async fn update_tray_from_daemon(app: &AppHandle) {
     if snapshot.daemon == "connected" && !snapshot.nodes.is_empty() {
         dispatch_tray_update(app, move |app| {
             // AppKit status items must be mutated on Tauri's main thread;
-            // keeping the IPC poll off-thread prevents multi-machine tray updates from deadlocking.
-            update_machine_trays(app, &snapshot);
+            // the IPC poll stays off it.
+            update_fleet_tray(app, &snapshot.nodes);
         });
     } else if snapshot.daemon == "connected" {
         dispatch_tray_update(app, |app| {
@@ -1012,80 +974,114 @@ pub(crate) async fn run_tray_monitor(app: AppHandle) {
 
 /// The machine's status icon: the most urgent shortage if it has one, its state
 /// otherwise.
-fn machine_icon(node: &TrayNodeSnapshot) -> Result<Image<'static>, String> {
-    let color = tray_state_color(&node.state)?;
-    Ok(shortages(node)
-        .first()
-        .map_or_else(|| state_icon(color), |shortage| shortage_icon(*shortage)))
+fn machine_icon(node: &TrayNodeSnapshot) -> Image<'static> {
+    shortages(node).first().map_or_else(
+        || state_icon(&node.state),
+        |shortage| mark_image(shortage_pixels(*shortage)),
+    )
 }
 
 /// Three times the 16 px Windows draws, so its downscale keeps whole pixels.
 const MARK_SIZE: usize = 48;
 
+fn mark_image(rgba: Vec<u8>) -> Image<'static> {
+    let size = u32::try_from(MARK_SIZE).unwrap_or_default();
+    Image::new_owned(rgba, size, size)
+}
+
+const INK: [u8; 4] = [24, 28, 26, 255];
+const CLEAR: [u8; 4] = [0, 0, 0, 0];
+
 /// A square naming the resource that is short: a dark letter on the severity
 /// colour once the shortage has lasted as long as its rule asks, and the
 /// reverse while it is still building. Both read on a light or a dark bar, and
 /// they differ in more than how alarming the colour is.
-fn shortage_icon(shortage: Shortage) -> Image<'static> {
-    let size = u32::try_from(MARK_SIZE).unwrap_or_default();
-    Image::new_owned(shortage_pixels(shortage), size, size)
+fn shortage_pixels(shortage: Shortage) -> Vec<u8> {
+    let (letter, body) = if shortage.sustained {
+        (INK, shortage.color)
+    } else {
+        (shortage.color, INK)
+    };
+    letter_pixels(shortage.resource.glyph(), letter, body)
 }
 
-fn shortage_pixels(shortage: Shortage) -> Vec<u8> {
-    const INK: [u8; 4] = [24, 28, 26, 255];
-    const CLEAR: [u8; 4] = [0, 0, 0, 0];
+/// A 5×7 glyph on a rounded square.
+fn letter_pixels(glyph: [u8; 7], letter: [u8; 4], body: [u8; 4]) -> Vec<u8> {
     const RADIUS: usize = 9;
     // The glyph's cells and margins are multiples of three for the same
     // reason as `MARK_SIZE`.
     const CELL: usize = 6;
     const LEFT: usize = 9;
     const TOP: usize = 3;
-    let (letter, body) = if shortage.sustained {
-        (INK, shortage.color)
-    } else {
-        (shortage.color, INK)
-    };
-    let glyph = shortage.resource.glyph();
     let on_letter = |x: usize, y: usize| {
         let column = x.checked_sub(LEFT).map(|x| x / CELL);
         let row = y.checked_sub(TOP).and_then(|y| glyph.get(y / CELL));
         matches!((column, row), (Some(column @ 0..5), Some(row)) if (row >> (4 - column)) & 1 == 1)
     };
-    let mut rgba = Vec::with_capacity(MARK_SIZE * MARK_SIZE * 4);
-    for y in 0..MARK_SIZE {
-        for x in 0..MARK_SIZE {
-            let corner_x = RADIUS.saturating_sub(x.min(MARK_SIZE - 1 - x));
-            let corner_y = RADIUS.saturating_sub(y.min(MARK_SIZE - 1 - y));
-            let pixel = if corner_x * corner_x + corner_y * corner_y > RADIUS * RADIUS {
-                CLEAR
-            } else if on_letter(x, y) {
-                letter
-            } else {
-                body
-            };
-            rgba.extend_from_slice(&pixel);
+    draw_mark(|x, y| {
+        let corner_x = RADIUS.saturating_sub(x.min(MARK_SIZE - 1 - x));
+        let corner_y = RADIUS.saturating_sub(y.min(MARK_SIZE - 1 - y));
+        if corner_x * corner_x + corner_y * corner_y > RADIUS * RADIUS {
+            CLEAR
+        } else if on_letter(x, y) {
+            letter
+        } else {
+            body
         }
-    }
-    rgba
+    })
 }
 
-fn state_icon(color: [u8; 4]) -> Image<'static> {
-    const SIZE: usize = 22;
-    const SIZE_U32: u32 = 22;
-    const CENTER: isize = 10;
-    const RADIUS_SQUARED: isize = 49;
-    let mut rgba = vec![0_u8; SIZE * SIZE * 4];
-    for y in 0..SIZE {
-        for x in 0..SIZE {
-            let dx = isize::try_from(x).unwrap_or_default() - CENTER;
-            let dy = isize::try_from(y).unwrap_or_default() - CENTER;
-            if dx * dx + dy * dy <= RADIUS_SQUARED {
-                let offset = (y * SIZE + x) * 4;
-                rgba[offset..offset + 4].copy_from_slice(&color);
-            }
+fn draw_mark(pixel: impl Fn(usize, usize) -> [u8; 4]) -> Vec<u8> {
+    (0..MARK_SIZE)
+        .flat_map(|y| (0..MARK_SIZE).map(move |x| (x, y)))
+        .flat_map(|(x, y)| pixel(x, y))
+        .collect()
+}
+
+fn state_icon(state: &str) -> Image<'static> {
+    mark_image(state_pixels(state))
+}
+
+/// The state's shape in its colour: the same dot, triangle, ring and cross as
+/// `tray_state_symbol` uses in the menu. The icon is the only thing every OS
+/// shows, so colour cannot be its only signal.
+fn state_pixels(state: &str) -> Vec<u8> {
+    const QUESTION: [u8; 7] = [
+        0b01110, 0b10001, 0b00001, 0b00110, 0b00100, 0b00000, 0b00100,
+    ];
+    let color = tray_state_color(state);
+    // Offsets from the centre in half pixels, so every shape is symmetric.
+    let shape: fn(usize, usize) -> bool = match state {
+        "healthy" => |dx, dy| dx * dx + dy * dy <= 30 * 30,
+        "stale" => |dx, dy| (19 * 19..=33 * 33).contains(&(dx * dx + dy * dy)),
+        "critical" | "offline" | "auth_error" | "incompatible" | "daemon_unavailable" => {
+            |dx, dy| dx.max(dy) <= 31 && dx.abs_diff(dy) <= 11
         }
-    }
-    Image::new_owned(rgba, SIZE_U32, SIZE_U32)
+        "warning" | "degraded" => {
+            return draw_mark(|x, y| {
+                // Widens evenly from the apex to a base 40 pixels across.
+                let row = y.saturating_sub(6);
+                if y < 42 && centre_offset(x) * 9 <= row * 10 {
+                    color
+                } else {
+                    CLEAR
+                }
+            });
+        }
+        _ => return letter_pixels(QUESTION, INK, color),
+    };
+    draw_mark(|x, y| {
+        if shape(centre_offset(x), centre_offset(y)) {
+            color
+        } else {
+            CLEAR
+        }
+    })
+}
+
+/// Distance from the centre of the mark, in half pixels.
+const fn centre_offset(position: usize) -> usize {
+    (2 * position + 1).abs_diff(MARK_SIZE)
 }
 
 const GAUGE_WIDTH: usize = 56;
@@ -1128,14 +1124,15 @@ mod tests {
 
     use super::{
         CRITICAL_COLOR, GAUGE_WIDTH, HEALTHY_COLOR, MARK_SIZE, NEUTRAL_COLOR, Resource, Shortage,
-        TrayGauge, TrayMachineMenu, TrayNodeSnapshot, TrayPressure, TraySection, TrayTemperature,
-        WARNING_COLOR, gauge_fill_width, link_label, machine_icon, machine_tray_id, reason_label,
-        resource_color, retired_tray_ids, shortage_pixels, shortages, status_section,
-        tray_machine_menu, tray_node_status, tray_state_color, tray_tooltip,
+        TrayGauge, TrayNodeSnapshot, TrayPressure, TraySection, TrayTemperature, WARNING_COLOR,
+        by_urgency, fleet_title, fleet_tooltip, gauge_fill_width, link_label, reason_label,
+        resource_color, shortage_pixels, shortages, state_pixels, status_section, tray_section,
+        tray_state_color, tray_tooltip, windows_tooltip,
     };
 
-    fn ids(values: &[&str]) -> HashSet<String> {
-        values.iter().map(|value| (*value).to_owned()).collect()
+    /// What the status item says beside its icon for these machines.
+    fn title(nodes: &[TrayNodeSnapshot]) -> String {
+        fleet_title(&by_urgency(nodes))
     }
 
     fn gauge(text: &str, fill_basis_points: Option<u16>, color: [u8; 4]) -> TrayGauge {
@@ -1157,7 +1154,6 @@ mod tests {
     /// A machine with a nearly full disk and an otherwise idle load.
     fn short_of_disk(state: &str, pressures: Vec<TrayPressure>) -> TrayNodeSnapshot {
         TrayNodeSnapshot {
-            id: String::from("id"),
             name: String::from("Server"),
             tray_label: String::from("S"),
             state: state.to_owned(),
@@ -1189,7 +1185,7 @@ mod tests {
                 pressure("cpu_percent", "warning", false),
             ],
         );
-        assert_eq!(tray_node_status(&node), "S ✕ Disk 96% +1");
+        assert_eq!(title(std::slice::from_ref(&node)), "S 96%");
         assert_eq!(
             tray_tooltip(&node),
             "Server · Critical · Disk 96% · CPU 97% · Memory 30%"
@@ -1203,15 +1199,12 @@ mod tests {
     #[test]
     fn a_building_shortage_shows_early_without_claiming_an_alert() {
         let node = short_of_disk("healthy", vec![pressure("cpu_percent", "warning", false)]);
-        assert_eq!(tray_node_status(&node), "S ● CPU 97%");
+        assert_eq!(title(std::slice::from_ref(&node)), "S 97%");
         assert_eq!(
             reason_label(&node),
             "CPU 97% has reached its alert level, not sustained yet"
         );
-        assert_eq!(
-            tray_machine_menu(&node).section.header,
-            "● Server — Healthy"
-        );
+        assert_eq!(tray_section(&node).header, "● Server — Healthy");
     }
 
     #[test]
@@ -1222,7 +1215,7 @@ mod tests {
         }
         // A full disk is often why storage degraded, so there it stays.
         let node = short_of_disk("degraded", vec![pressure("disk_percent", "critical", true)]);
-        assert_eq!(tray_node_status(&node), "S ▲ Disk 96%");
+        assert_eq!(title(std::slice::from_ref(&node)), "S 96%");
         assert_eq!(resource_color(&node, Resource::Memory), WARNING_COLOR);
     }
 
@@ -1230,13 +1223,10 @@ mod tests {
     fn an_agent_too_old_to_publish_pressures_keeps_its_state() {
         let mut node = short_of_disk("critical", Vec::new());
         node.detail = Some(String::from("Disk /data 96% is at or above"));
-        assert_eq!(tray_node_status(&node), "S ✕");
+        assert_eq!(title(std::slice::from_ref(&node)), "S");
         assert_eq!(reason_label(&node), "Disk /data 96% is at or above");
         // Nothing says which row is the cause, so none is cleared as fine.
         assert_eq!(resource_color(&node, Resource::Memory), CRITICAL_COLOR);
-        // An unrecognised state still draws nothing at all.
-        node.state = String::from("unknown");
-        assert!(machine_icon(&node).is_err());
     }
 
     #[test]
@@ -1251,8 +1241,8 @@ mod tests {
         let idle = short_of_disk("healthy", Vec::new());
         assert_eq!(reason_label(&idle), "No active alert");
         assert_eq!(
-            tray_machine_menu(&idle).section.gauges.len(),
-            tray_machine_menu(&node).section.gauges.len()
+            tray_section(&idle).gauges.len(),
+            tray_section(&node).gauges.len()
         );
     }
 
@@ -1282,25 +1272,98 @@ mod tests {
     }
 
     #[test]
-    fn a_machine_removed_from_the_fleet_loses_its_tray_item() {
-        let registered = ids(&["rackio-status", "machine-a", "machine-b"]);
-        let active = ids(&["rackio-status", "machine-a"]);
-        assert_eq!(
-            retired_tray_ids(&registered, &active),
-            vec![String::from("machine-b")]
-        );
-        // An unreachable machine still appears in the snapshot, so it keeps its
-        // item and degrades in place rather than disappearing silently.
-        assert_eq!(
-            retired_tray_ids(&registered, &registered),
-            Vec::<String>::new()
-        );
+    fn a_healthy_rack_takes_one_icon_however_many_machines_it_has() {
+        let nodes: Vec<_> = (0..20)
+            .map(|_| short_of_disk("healthy", Vec::new()))
+            .collect();
+        assert_eq!(title(&nodes), "");
+        assert_eq!(fleet_tooltip(&by_urgency(&nodes)).lines().count(), 20);
     }
 
     #[test]
-    fn each_machine_gets_a_distinct_tray_tab_and_a_gauge_submenu() {
+    fn the_most_urgent_machine_is_named_and_the_others_are_counted() {
+        let named = |label: &str, state: &str, pressures| {
+            let mut node = short_of_disk(state, pressures);
+            node.tray_label = label.to_owned();
+            node.name = label.to_owned();
+            node
+        };
+        let full_disk = || vec![pressure("disk_percent", "critical", true)];
+        let mut nodes = vec![
+            named("H", "healthy", Vec::new()),
+            named(
+                "E",
+                "healthy",
+                vec![pressure("cpu_percent", "warning", false)],
+            ),
+        ];
+        // An early sign outranks only the machines with nothing to say.
+        assert_eq!(title(&nodes), "E 97%");
+        nodes.push(named("W", "warning", Vec::new()));
+        assert_eq!(title(&nodes), "W +1");
+        nodes.push(named("O", "offline", full_disk()));
+        // An unreachable machine's old reading is not shown as current.
+        assert_eq!(title(&nodes), "O +2");
+        // A machine left switched off must not hide a disk filling up, at
+        // either severity.
+        let filling = vec![pressure("disk_percent", "warning", true)];
+        nodes.push(named("F", "warning", filling));
+        assert_eq!(title(&nodes), "F 96% +3");
+        nodes.push(named("C", "critical", full_disk()));
+        assert_eq!(title(&nodes), "C 96% +4");
+        let tooltip = fleet_tooltip(&by_urgency(&nodes));
+        assert!(tooltip.starts_with("C · Critical · Disk 96%"), "{tooltip}");
+        // Equals keep the fleet's order instead of alternating.
+        nodes.push(named("D", "critical", full_disk()));
+        assert_eq!(title(&nodes), "C 96% +5");
+    }
+
+    #[test]
+    fn an_unknown_state_is_never_shown_as_healthy() {
+        let nodes = [
+            short_of_disk("healthy", Vec::new()),
+            short_of_disk("from-the-future", Vec::new()),
+        ];
+        assert_eq!(title(&nodes), "S");
+        assert!(tray_tooltip(&nodes[1]).starts_with("Server · Unknown state"));
+        assert_eq!(tray_state_color("from-the-future"), NEUTRAL_COLOR);
+    }
+
+    #[test]
+    fn states_differ_by_shape_and_not_only_by_colour() {
+        let mut shapes = HashSet::new();
+        for state in ["healthy", "warning", "stale", "offline", "from-the-future"] {
+            let pixels = state_pixels(state);
+            assert_eq!(pixels.len(), MARK_SIZE * MARK_SIZE * 4);
+            let color = tray_state_color(state);
+            let shape: Vec<bool> = pixels.chunks(4).map(|pixel| pixel == color).collect();
+            assert!(shape.contains(&true), "{state}");
+            assert!(shapes.insert(shape), "{state}");
+        }
+    }
+
+    #[test]
+    fn a_long_tooltip_leaves_windows_its_terminator() {
+        assert_eq!(windows_tooltip("short"), "short");
+        let exact = "a".repeat(127);
+        assert_eq!(windows_tooltip(&exact), exact);
+        for text in ["a".repeat(128), "🖥".repeat(100)] {
+            let cut = windows_tooltip(&text);
+            assert!(cut.ends_with('…'));
+            assert!((126..=127).contains(&cut.encode_utf16().count()));
+        }
+    }
+
+    #[test]
+    fn a_machine_name_cannot_forge_a_second_tooltip_line() {
+        let mut node = short_of_disk("offline", Vec::new());
+        node.name = String::from("Server\nMac · Healthy");
+        assert_eq!(fleet_tooltip(&[&node]).lines().count(), 1);
+    }
+
+    #[test]
+    fn each_machine_gets_a_gauge_submenu() {
         let node = TrayNodeSnapshot {
-            id: String::from("server-id"),
             name: String::from("Server"),
             tray_label: String::from("S"),
             state: String::from("warning"),
@@ -1325,33 +1388,32 @@ mod tests {
             pressures: Vec::new(),
         };
 
-        assert_eq!(machine_tray_id(&node), "machine-server-id");
         // The status item carries the machine's badge, not its full name; the
-        // tooltip (the menu title) keeps the name.
-        assert_eq!(tray_node_status(&node), "S ▲");
+        // tooltip keeps the name.
+        assert_eq!(title(std::slice::from_ref(&node)), "S");
         assert_eq!(
-            tray_machine_menu(&node),
-            TrayMachineMenu {
-                title: String::from("Server · Warning · CPU 60% · Memory 30% · Disk 45%"),
-                section: TraySection {
-                    header: String::from("▲ Server — Warning"),
-                    gauges: vec![
-                        gauge("—", None, NEUTRAL_COLOR),
-                        gauge("CPU 60%", Some(6_000), WARNING_COLOR),
-                        gauge("Memory 30%", Some(3_000), WARNING_COLOR),
-                        gauge("Swap 10%", Some(1_000), WARNING_COLOR),
-                        gauge("Disk 45% /data", Some(4_500), WARNING_COLOR),
-                        gauge("Temperature 72 °C CPU die", Some(7_240), WARNING_COLOR),
-                        gauge("Net ↓6 KiB/s ↑2 KiB/s", None, NEUTRAL_COLOR),
-                        gauge("Uptime 12d 4h", None, NEUTRAL_COLOR),
-                    ],
-                    link: String::from("Relayed"),
-                },
+            tray_tooltip(&node),
+            "Server · Warning · CPU 60% · Memory 30% · Disk 45%"
+        );
+        assert_eq!(
+            tray_section(&node),
+            TraySection {
+                header: String::from("▲ Server — Warning"),
+                gauges: vec![
+                    gauge("—", None, NEUTRAL_COLOR),
+                    gauge("CPU 60%", Some(6_000), WARNING_COLOR),
+                    gauge("Memory 30%", Some(3_000), WARNING_COLOR),
+                    gauge("Swap 10%", Some(1_000), WARNING_COLOR),
+                    gauge("Disk 45% /data", Some(4_500), WARNING_COLOR),
+                    gauge("Temperature 72 °C CPU die", Some(7_240), WARNING_COLOR),
+                    gauge("Net ↓6 KiB/s ↑2 KiB/s", None, NEUTRAL_COLOR),
+                    gauge("Uptime 12d 4h", None, NEUTRAL_COLOR),
+                ],
+                link: String::from("Relayed"),
             }
         );
 
         let steamdeck = TrayNodeSnapshot {
-            id: String::from("steamdeck-id"),
             name: String::from("steamdeck"),
             tray_label: String::from("🎮"),
             state: String::from("healthy"),
@@ -1376,7 +1438,7 @@ mod tests {
         // Missing readings render an em dash and no bar, never a plausible
         // zero-length gauge.
         assert_eq!(
-            tray_machine_menu(&steamdeck).section.gauges,
+            tray_section(&steamdeck).gauges,
             vec![
                 gauge("No active alert", None, NEUTRAL_COLOR),
                 gauge("CPU —", None, HEALTHY_COLOR),
@@ -1388,7 +1450,7 @@ mod tests {
                 gauge("Uptime —", None, NEUTRAL_COLOR),
             ]
         );
-        assert_eq!(tray_node_status(&steamdeck), "🎮 ●");
+        assert_eq!(title(std::slice::from_ref(&steamdeck)), "");
     }
 
     #[test]
@@ -1415,7 +1477,6 @@ mod tests {
         // and the tray withholds is a metric they only find by opening the
         // window, which is the trip the tray exists to save.
         let node = TrayNodeSnapshot {
-            id: String::from("id"),
             name: String::from("Server"),
             tray_label: String::from("S"),
             state: String::from("healthy"),
@@ -1437,7 +1498,7 @@ mod tests {
             pressures: Vec::new(),
         };
 
-        let gauges = tray_machine_menu(&node).section.gauges;
+        let gauges = tray_section(&node).gauges;
         let labels: Vec<&str> = gauges
             .iter()
             // The first row is the reason for the state, not a metric.
@@ -1471,7 +1532,6 @@ mod tests {
         // stay present (section shape stability keeps an open NSMenu alive)
         // but collapse to a single em dash.
         let local = TrayNodeSnapshot {
-            id: String::from("local-id"),
             name: String::from("Mac"),
             tray_label: String::from("M"),
             state: String::from("healthy"),
@@ -1493,17 +1553,17 @@ mod tests {
             pressures: Vec::new(),
         };
         assert_eq!(link_label(&local), "—");
-        assert_eq!(tray_machine_menu(&local).section.header, "● Mac — Healthy");
+        assert_eq!(tray_section(&local).header, "● Mac — Healthy");
         // A machine with no swap device is not a machine with idle swap: it
         // says so in words and draws no bar.
         assert_eq!(
-            tray_machine_menu(&local).section.gauges[3],
+            tray_section(&local).gauges[3],
             gauge("Swap none", None, HEALTHY_COLOR)
         );
         // Under a day, uptime keeps its minutes: a machine that rebooted 90
         // seconds ago must be distinguishable from one that has been up a week.
         assert_eq!(
-            tray_machine_menu(&local).section.gauges[7],
+            tray_section(&local).gauges[7],
             gauge("Uptime 1m 30s", None, NEUTRAL_COLOR)
         );
     }
@@ -1532,14 +1592,5 @@ mod tests {
         assert_eq!(gauge_fill_width(10_000), GAUGE_WIDTH);
         // An over-range reading must not overrun the icon buffer.
         assert_eq!(gauge_fill_width(u16::MAX), GAUGE_WIDTH);
-    }
-
-    #[test]
-    fn tray_state_color_fails_closed_for_unknown_states() {
-        assert!(tray_state_color("unknown").is_err());
-        assert_eq!(
-            tray_state_color("offline").unwrap_or_default(),
-            [255, 111, 103, 255]
-        );
     }
 }
