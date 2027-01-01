@@ -18,5 +18,5 @@ pre-commit:
       glob: "apps/desktop/**"
       run: mise exec -- pnpm format:check && mise exec -- pnpm typecheck && mise exec -- pnpm lint && mise exec -- pnpm test
     environment:
-      glob: "{mise.toml,justfile,lefthook.yml,commitlint.config.mjs,package.json,scripts/*.mjs,.codex/environments/*.toml}"
+      glob: "{mise.toml,lefthook.yml,commitlint.config.mjs,package.json,scripts/*.mjs,.codex/environments/*.toml}"
       run: mise exec -- pnpm test:env

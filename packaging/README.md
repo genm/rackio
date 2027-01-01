@@ -114,7 +114,7 @@ sudo /usr/local/lib/rackio/uninstall.sh --purge
 SHA-256 fetched from the same HTTPS origin protects against transfer corruption
 and mismatched artifacts, but does not independently protect against compromise
 of that origin. Public release publication must additionally provide signed
-provenance or artifact attestation; it remains blocked by `just release-check`.
+provenance or artifact attestation; it remains blocked by `mise run release-check`.
 
 [`Linux release artifacts`](../.github/workflows/linux-release-artifacts.yml) is
 the single authoritative build. It compiles the headless agent natively on

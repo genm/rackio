@@ -1,7 +1,7 @@
 # Development environment
 
 `mise.toml` is the tool and task source of truth. It pins Rust, Node.js, pnpm,
-Just, Lefthook, test, coverage, dependency-policy and security tools. Shell
+Lefthook, test, coverage, dependency-policy and security tools. Shell
 profile changes are not required; use `mise run` or `mise exec` so IDE,
 automation and terminal commands resolve the same versions.
 
