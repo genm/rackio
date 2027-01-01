@@ -8,9 +8,9 @@ const SUGGESTED_ICONS = ["🖥️", "💻", "🎮", "🗄️", "📦", "🏠"];
 type SaveStatus = { state: "idle" } | { state: "saving" } | { state: "error"; message: string };
 
 /**
- * Chooses the one glyph a machine's menu-bar item shows. Machine names are
- * too wide for the menu bar once a rack has a few machines, so the tray shows
- * the name's initial unless the operator picks an icon here. Validation is the
+ * Chooses the one glyph that names a machine in the menu bar when it needs
+ * attention. A full name is too wide there, so the status item shows the name's
+ * initial unless the operator picks an icon here. Validation is the
  * desktop shell's: it owns the single-glyph rule and reports any rejection,
  * which is shown as-is.
  */
@@ -47,7 +47,7 @@ export function TrayIconControl({
 
   return (
     <details className="tray-icon">
-      <summary title="The glyph this machine shows in the menu bar">
+      <summary title="The glyph that names this machine in the menu bar when it needs attention">
         <span>Menu bar icon</span>
         <span className="tray-icon-preview" data-testid="tray-label">
           {node.trayLabel}

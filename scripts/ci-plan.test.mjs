@@ -96,9 +96,16 @@ test("Windows-only IPC crate changes select the Windows cross-compile check", ()
   assert.equal(plan.rust_macos, true);
 });
 
+test("the shared installer selects both platforms it installs on", () => {
+  const plan = classifyChangedFiles(["install.sh"]);
+  assert.equal(plan.rust, true);
+  assert.equal(plan.rust_linux, true);
+  assert.equal(plan.rust_macos, true);
+  assert.equal(plan.rust_windows, false);
+});
+
 test("platform packaging selects only its owning Rust runner", () => {
   for (const [file, selected] of [
-    ["install.sh", "rust_linux"],
     ["packaging/linux/systemd-install.test.sh", "rust_linux"],
     ["packaging/macos/package-release.sh", "rust_macos"],
     ["packaging/windows/install.ps1", "rust_windows"],

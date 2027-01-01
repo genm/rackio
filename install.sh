@@ -12,16 +12,24 @@ RELEASES_URL="${RACKIO_RELEASES_URL:-$DEFAULT_RELEASES_URL}"
 LATEST_URL="${RACKIO_LATEST_URL:-}"
 INSTALL_ROOT="${RACKIO_INSTALL_ROOT:-}"
 SKIP_SERVICE="${RACKIO_SKIP_SERVICE:-0}"
+ALLOW_FIREWALL=1
 LOCAL_ARCHIVE=""
 LOCAL_CHECKSUM=""
 
 usage() {
   cat <<'EOF'
-Install the Rackio headless agent and systemd service.
+Install the Rackio headless agent as a systemd service (Linux) or a
+LaunchDaemon (macOS).
 
 Usage:
   install.sh [--version VERSION] [--releases-url URL] [--latest-url URL]
   install.sh --archive FILE --checksum FILE
+
+Options:
+  --no-firewall        macOS only: leave the application firewall unchanged.
+                       By default the installer allows incoming connections to
+                       /usr/local/bin/rackio and to nothing else, because
+                       other machines reach the agent through them.
 
 Environment:
   RACKIO_VERSION       Version to install (default: latest)
@@ -75,6 +83,10 @@ while [ "$#" -gt 0 ]; do
       LOCAL_CHECKSUM="$2"
       shift 2
       ;;
+    --no-firewall)
+      ALLOW_FIREWALL=0
+      shift
+      ;;
     --help|-h)
       usage
       exit 0
@@ -104,12 +116,25 @@ else
   TEST_ARCH="$(uname -m)"
 fi
 
-[ "$TEST_OS" = "Linux" ] || [ "$TEST_OS" = "linux" ] || fail "the headless installer supports Linux only"
-case "$TEST_ARCH" in
-  x86_64|amd64) TARGET="x86_64-unknown-linux-gnu" ;;
-  aarch64|arm64) TARGET="aarch64-unknown-linux-gnu" ;;
-  *) fail "unsupported Linux architecture: $TEST_ARCH" ;;
+case "$TEST_OS" in
+  Linux|linux)
+    PLATFORM="linux"
+    OS_TARGET="unknown-linux-gnu"
+    PLATFORM_FILES="rackio.service"
+    ;;
+  Darwin)
+    PLATFORM="macos"
+    OS_TARGET="apple-darwin"
+    PLATFORM_FILES="dev.rackio.agent.plist preinstall postinstall"
+    ;;
+  *) fail "the headless installer supports Linux and macOS only" ;;
 esac
+case "$TEST_ARCH" in
+  x86_64|amd64) TARGET="x86_64-$OS_TARGET" ;;
+  aarch64|arm64) TARGET="aarch64-$OS_TARGET" ;;
+  *) fail "unsupported architecture: $TEST_ARCH" ;;
+esac
+[ "$ALLOW_FIREWALL" = "1" ] || [ "$PLATFORM" = "macos" ] || fail "--no-firewall applies to macOS only"
 
 TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/rackio-install.XXXXXX")"
 cleanup() {
@@ -179,18 +204,11 @@ tar -tzf "$TEMP_DIR/$ASSET" | awk '
 ' || fail "release archive contains an unsafe path"
 mkdir "$TEMP_DIR/extracted"
 tar -xzf "$TEMP_DIR/$ASSET" -C "$TEMP_DIR/extracted"
-[ -f "$TEMP_DIR/extracted/rackio" ] || fail "release archive does not contain rackio"
-[ -f "$TEMP_DIR/extracted/rackio.service" ] || fail "release archive does not contain rackio.service"
-[ -f "$TEMP_DIR/extracted/uninstall.sh" ] || fail "release archive does not contain uninstall.sh"
-[ -f "$TEMP_DIR/extracted/LICENSE-MIT" ] || fail "release archive does not contain LICENSE-MIT"
-[ -f "$TEMP_DIR/extracted/LICENSE-APACHE" ] || fail "release archive does not contain LICENSE-APACHE"
 [ -f "$TEMP_DIR/extracted/THIRDPARTY.html" ] || fail "release archive does not contain third-party license notices"
-[ ! -L "$TEMP_DIR/extracted/rackio" ] || fail "release binary must not be a symbolic link"
-[ ! -L "$TEMP_DIR/extracted/rackio.service" ] || fail "release service must not be a symbolic link"
-[ ! -L "$TEMP_DIR/extracted/uninstall.sh" ] || fail "release uninstaller must not be a symbolic link"
-[ ! -L "$TEMP_DIR/extracted/LICENSE-MIT" ] || fail "LICENSE-MIT must not be a symbolic link"
-[ ! -L "$TEMP_DIR/extracted/LICENSE-APACHE" ] || fail "LICENSE-APACHE must not be a symbolic link"
-[ ! -L "$TEMP_DIR/extracted/THIRDPARTY.html" ] || fail "third-party license notices must not be a symbolic link"
+for name in rackio uninstall.sh LICENSE-MIT LICENSE-APACHE THIRDPARTY.html $PLATFORM_FILES; do
+  [ -f "$TEMP_DIR/extracted/$name" ] || fail "release archive does not contain $name"
+  [ ! -L "$TEMP_DIR/extracted/$name" ] || fail "$name must not be a symbolic link"
+done
 chmod 0755 "$TEMP_DIR/extracted/rackio" "$TEMP_DIR/extracted/uninstall.sh"
 "$TEMP_DIR/extracted/rackio" --version >/dev/null 2>&1 ||
   fail "downloaded Rackio binary cannot run on this machine"
@@ -212,78 +230,154 @@ run_root() {
 BIN_PATH="$(root_path /usr/local/bin/rackio)"
 LIB_DIR="$(root_path /usr/local/lib/rackio)"
 DOC_DIR="$(root_path /usr/local/share/doc/rackio)"
-UNIT_PATH="$(root_path /etc/systemd/system/rackio.service)"
 
-if [ "$SKIP_SERVICE" != "1" ]; then
-  command -v systemctl >/dev/null 2>&1 || fail "systemd is required by this installer"
-  command -v getent >/dev/null 2>&1 || fail "getent is required by this installer"
-  command -v groupadd >/dev/null 2>&1 || fail "groupadd is required by this installer"
-  command -v useradd >/dev/null 2>&1 || fail "useradd is required by this installer"
-  command -v usermod >/dev/null 2>&1 || fail "usermod is required by this installer"
-fi
+install_common_files() {
+  run_root install -d -m 0755 "$(dirname "$BIN_PATH")" "$LIB_DIR" "$DOC_DIR"
+  run_root install -m 0755 "$TEMP_DIR/extracted/rackio" "$BIN_PATH"
+  run_root install -m 0755 "$TEMP_DIR/extracted/uninstall.sh" "$LIB_DIR/uninstall.sh"
+  for name in LICENSE-MIT LICENSE-APACHE THIRDPARTY.html; do
+    run_root install -m 0644 "$TEMP_DIR/extracted/$name" "$DOC_DIR/$name"
+  done
+}
 
-run_root install -d -m 0755 "$(dirname "$BIN_PATH")" "$LIB_DIR" "$DOC_DIR" "$(dirname "$UNIT_PATH")"
-run_root install -m 0755 "$TEMP_DIR/extracted/rackio" "$BIN_PATH"
-run_root install -m 0755 "$TEMP_DIR/extracted/uninstall.sh" "$LIB_DIR/uninstall.sh"
-run_root install -m 0644 "$TEMP_DIR/extracted/rackio.service" "$UNIT_PATH"
-run_root install -m 0644 "$TEMP_DIR/extracted/LICENSE-MIT" "$DOC_DIR/LICENSE-MIT"
-run_root install -m 0644 "$TEMP_DIR/extracted/LICENSE-APACHE" "$DOC_DIR/LICENSE-APACHE"
-run_root install -m 0644 "$TEMP_DIR/extracted/THIRDPARTY.html" "$DOC_DIR/THIRDPARTY.html"
-
-if [ "$SKIP_SERVICE" = "1" ]; then
+finish_repository_test() {
   [ -n "$INSTALL_ROOT" ] || fail "RACKIO_SKIP_SERVICE is restricted to repository tests"
   printf 'Rackio %s installed into %s for repository verification.\n' "$VERSION" "$INSTALL_ROOT"
   exit 0
-fi
+}
 
-if ! getent group rackio-viewers >/dev/null 2>&1; then
-  run_root groupadd --system rackio-viewers
-fi
-if ! id rackio >/dev/null 2>&1; then
-  run_root useradd \
-    --system \
-    --gid rackio-viewers \
-    --home-dir /var/lib/rackio \
-    --shell /usr/sbin/nologin \
-    rackio
-fi
-
-VIEWER_USER="${RACKIO_VIEWER_USER:-$(id -un)}"
-if [ "$VIEWER_USER" != "root" ] && id "$VIEWER_USER" >/dev/null 2>&1; then
-  run_root usermod --append --groups rackio-viewers "$VIEWER_USER"
-fi
-
-run_root systemctl daemon-reload
-run_root systemctl enable rackio.service
-# `enable --now` only starts a unit that is stopped, so installing over a
-# running daemon left the previous binary image executing while the installer
-# reported success. Restart activates the version that was just installed and
-# also starts the unit on a first install.
-run_root systemctl restart rackio.service
-run_root systemctl is-active --quiet rackio.service ||
-  fail "rackio.service did not become active; inspect: journalctl -u rackio.service"
-
-if [ -n "$INSTALL_ROOT" ]; then
-  HEALTH_ATTEMPTS="${_RACKIO_HEALTH_ATTEMPTS:-30}"
-  HEALTH_RETRY_DELAY="${_RACKIO_HEALTH_RETRY_DELAY:-1}"
-else
+# The service manager can report a running daemon before it creates its socket.
+wait_until_healthy() {
+  health_socket="$1"
+  health_hint="$2"
   HEALTH_ATTEMPTS=30
   HEALTH_RETRY_DELAY=1
-fi
-# systemd can report active before the daemon creates its local socket.
-health_attempt=1
-while ! run_root env RACKIO_SOCKET=/run/rackio/agent.sock "$BIN_PATH" status >/dev/null 2>&1; do
-  [ "$health_attempt" -lt "$HEALTH_ATTEMPTS" ] ||
-    fail "rackio.service did not become healthy within ${HEALTH_ATTEMPTS} seconds; inspect: journalctl -u rackio.service"
-  sleep "$HEALTH_RETRY_DELAY"
-  health_attempt=$((health_attempt + 1))
-done
+  if [ -n "$INSTALL_ROOT" ]; then
+    HEALTH_ATTEMPTS="${_RACKIO_HEALTH_ATTEMPTS:-30}"
+    HEALTH_RETRY_DELAY="${_RACKIO_HEALTH_RETRY_DELAY:-1}"
+  fi
+  health_attempt=1
+  while ! run_root env RACKIO_SOCKET="$health_socket" "$BIN_PATH" status >/dev/null 2>&1; do
+    [ "$health_attempt" -lt "$HEALTH_ATTEMPTS" ] ||
+      fail "the Rackio service did not become healthy within ${HEALTH_ATTEMPTS} seconds; inspect: $health_hint"
+    sleep "$HEALTH_RETRY_DELAY"
+    health_attempt=$((health_attempt + 1))
+  done
+}
 
-cat <<EOF
+VIEWER_USER="${RACKIO_VIEWER_USER:-$(id -un)}"
+
+allow_through_macos_firewall() {
+  firewall="$(root_path /usr/libexec/ApplicationFirewall/socketfilterfw)"
+  # An entry is tied to the signature of the binary it was made for. Without a
+  # Developer ID that signature changes with every build, so an upgrade has to
+  # replace the entry rather than keep it.
+  run_root "$firewall" --remove "$BIN_PATH" >/dev/null 2>&1 || true
+  run_root "$firewall" --add "$BIN_PATH" >/dev/null 2>&1 || true
+  run_root "$firewall" --unblockapp "$BIN_PATH" >/dev/null 2>&1 || true
+  # The tool exits 0 when a managed Mac refuses the change, and reports an
+  # unlisted binary as permitted, so only the resulting list is evidence.
+  run_root "$firewall" --listapps | awk -v path="$BIN_PATH" '
+    index($0, path) { found = 1; next }
+    found { allowed = /Allow incoming connections/; exit }
+    END { exit !allowed }
+  '
+}
+
+install_macos() {
+  if [ "$SKIP_SERVICE" = "1" ]; then
+    install_common_files
+    finish_repository_test
+  fi
+  for name in launchctl dscl dseditgroup; do
+    command -v "$name" >/dev/null 2>&1 || fail "$name is required by this installer"
+  done
+  plist_path="$(root_path /Library/LaunchDaemons/dev.rackio.agent.plist)"
+
+  run_root env _RACKIO_ROOT="$INSTALL_ROOT" sh "$TEMP_DIR/extracted/preinstall"
+  install_common_files
+  run_root install -d -m 0755 "$(dirname "$plist_path")"
+  run_root install -m 0644 "$TEMP_DIR/extracted/dev.rackio.agent.plist" "$plist_path"
+  # Before the daemon starts: its first incoming packet would otherwise raise a
+  # prompt that a headless machine has nobody to answer.
+  firewall_state="unchanged (--no-firewall)"
+  firewall_failed=0
+  if [ "$ALLOW_FIREWALL" = "1" ]; then
+    firewall_state="incoming connections allowed for /usr/local/bin/rackio"
+    allow_through_macos_firewall || firewall_failed=1
+  fi
+  run_root env _RACKIO_ROOT="$INSTALL_ROOT" RACKIO_VIEWER_USER="$VIEWER_USER" \
+    sh "$TEMP_DIR/extracted/postinstall" >/dev/null
+  wait_until_healthy \
+    "$(root_path "/Library/Application Support/Rackio/run/agent.sock")" \
+    "/Library/Logs/Rackio/launchd.stderr.log"
+  [ "$firewall_failed" = "0" ] ||
+    fail "the agent is running, but the application firewall did not accept an entry for $BIN_PATH, so other machines may not reach it. On a managed Mac, ask its administrator to allow the binary, then rerun with --no-firewall"
+
+  cat <<EOF
+Rackio $VERSION installed successfully.
+
+Service: running (LaunchDaemon dev.rackio.agent)
+Mode: direct-only
+Firewall: $firewall_state
+EOF
+}
+
+install_linux() {
+  UNIT_PATH="$(root_path /etc/systemd/system/rackio.service)"
+
+  if [ "$SKIP_SERVICE" != "1" ]; then
+    command -v systemctl >/dev/null 2>&1 || fail "systemd is required by this installer"
+    command -v getent >/dev/null 2>&1 || fail "getent is required by this installer"
+    command -v groupadd >/dev/null 2>&1 || fail "groupadd is required by this installer"
+    command -v useradd >/dev/null 2>&1 || fail "useradd is required by this installer"
+    command -v usermod >/dev/null 2>&1 || fail "usermod is required by this installer"
+  fi
+
+  install_common_files
+  run_root install -d -m 0755 "$(dirname "$UNIT_PATH")"
+  run_root install -m 0644 "$TEMP_DIR/extracted/rackio.service" "$UNIT_PATH"
+  [ "$SKIP_SERVICE" != "1" ] || finish_repository_test
+
+  if ! getent group rackio-viewers >/dev/null 2>&1; then
+    run_root groupadd --system rackio-viewers
+  fi
+  if ! id rackio >/dev/null 2>&1; then
+    run_root useradd \
+      --system \
+      --gid rackio-viewers \
+      --home-dir /var/lib/rackio \
+      --shell /usr/sbin/nologin \
+      rackio
+  fi
+
+  if [ "$VIEWER_USER" != "root" ] && id "$VIEWER_USER" >/dev/null 2>&1; then
+    run_root usermod --append --groups rackio-viewers "$VIEWER_USER"
+  fi
+
+  run_root systemctl daemon-reload
+  run_root systemctl enable rackio.service
+  # `enable --now` only starts a unit that is stopped, so installing over a
+  # running daemon left the previous binary image executing while the installer
+  # reported success. Restart activates the version that was just installed and
+  # also starts the unit on a first install.
+  run_root systemctl restart rackio.service
+  run_root systemctl is-active --quiet rackio.service ||
+    fail "rackio.service did not become active; inspect: journalctl -u rackio.service"
+
+  wait_until_healthy /run/rackio/agent.sock "journalctl -u rackio.service"
+
+  cat <<EOF
 Rackio $VERSION installed successfully.
 
 Service: active
 Mode: direct-only
+EOF
+}
+
+"install_$PLATFORM"
+
+cat <<'EOF'
 
 Create a five-minute pairing bundle:
   sudo rackio pairing create
@@ -296,5 +390,6 @@ Uninstall while preserving identity and history:
 EOF
 
 if [ "$VIEWER_USER" != "root" ]; then
-  printf '\nLog out and back in before using Rackio without sudo (rackio-viewers membership).\n'
+  if [ "$PLATFORM" = "macos" ]; then viewer_group="_rackio-viewers"; else viewer_group="rackio-viewers"; fi
+  printf '\nLog out and back in before using Rackio without sudo (%s membership).\n' "$viewer_group"
 fi

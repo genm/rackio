@@ -199,8 +199,8 @@ pub fn run() {
     let context = tauri::generate_context!();
     let builder = tauri::Builder::default()
         // Registered first so a second launch exits before it builds any
-        // status items: two running copies would each put the whole rack in
-        // the menu bar. The running copy brings its dashboard forward instead.
+        // status item: two running copies would each put the rack in the
+        // menu bar. The running copy brings its dashboard forward instead.
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
             tray::show_dashboard(app);
         }))
@@ -220,13 +220,12 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             {
                 // The desktop window is a secondary viewer; the primary surface
-                // is the set of status items, so keep the app in the menu bar.
+                // is the status item, so keep the app in the menu bar.
                 app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             }
-            // The first poll chooses either the machine tabs or a degraded
-            // status item. Avoid creating a temporary status item here: on
-            // macOS replacing it immediately after startup can block AppKit's
-            // status bar before the machine tabs become visible.
+            // The first poll creates the status item, showing either the rack or
+            // why the agent cannot be read. A placeholder here would only claim
+            // a state nobody has checked yet.
             tauri::async_runtime::spawn(tray::run_tray_monitor(app.handle().clone()));
             Ok(())
         })

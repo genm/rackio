@@ -307,6 +307,11 @@ jobs:
         # platform that proves it.
         if: env.RUN_RUST == 'true' && runner.os == 'Linux'
         run: packaging/linux/install.test.sh
+      - name: Verify the rootless macOS installer contract
+        # On the platform it targets, for the same reason: BSD userland and
+        # /bin/bash 3.2 are what the installer meets on a real Mac.
+        if: env.RUN_RUST == 'true' && runner.os == 'macOS'
+        run: packaging/macos/install.test.sh
       - name: Exercise secured named-pipe IPC
         if: env.RUN_RUST == 'true' && runner.os == 'Windows'
         shell: pwsh

@@ -61,6 +61,7 @@ run = [
   "scripts/test-two-daemon-pairing.sh",
   "scripts/test-two-daemon-address-change.sh",
   "packaging/linux/install.test.sh",
+  "packaging/macos/install.test.sh",
   "pnpm format:check",
   "pnpm typecheck",
   "pnpm lint",
@@ -119,8 +120,8 @@ description = "Run the container NAT matrix and write per-scenario evidence to t
 run = "scripts/nat-lab/run.sh"
 
 [tasks."test:installer"]
-description = "Verify Linux release packaging, install, and checksum rejection"
-run = "packaging/linux/install.test.sh"
+description = "Verify Linux and macOS archive packaging, install, and checksum rejection"
+run = ["packaging/linux/install.test.sh", "packaging/macos/install.test.sh"]
 
 [tasks."test:pairing"]
 description = "Verify two-daemon pairing, live metrics, reuse rejection, reconnect, and address-change recovery"

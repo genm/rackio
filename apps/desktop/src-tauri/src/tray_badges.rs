@@ -1,8 +1,8 @@
-//! Per-machine menu-bar badges: the one glyph a machine's tray item shows.
+//! Per-machine menu-bar badges: the one glyph that names a machine there.
 //!
-//! A machine's full name in the menu bar crowds out every other status item
-//! once a rack has more than a couple of machines, so each tray item shows a
-//! single glyph instead: the operator's chosen icon, or else the first letter
+//! The rack shares one status item, which names a machine only when it needs
+//! attention. A full name would crowd out other status items, so the item shows
+//! a single glyph instead: the operator's chosen icon, or else the first letter
 //! of the machine's name. The full name stays in the tooltip and the menu.
 //!
 //! The choice is a viewer preference of this desktop, not machine state, so it
@@ -106,7 +106,7 @@ impl TrayBadges {
     }
 }
 
-/// The glyph a tray item shows: the custom icon, or the machine name's first
+/// The glyph that names a machine on the status item: the custom icon, or the machine name's first
 /// character in upper case (when that stays one character), or `?` for a
 /// machine with no name at all.
 pub(crate) fn badge_label(icon: Option<&str>, name: &str) -> String {
@@ -178,7 +178,7 @@ fn write_icons(path: &Path, icons: &BTreeMap<String, String>) -> Result<(), Stri
 }
 
 // Async so Tauri runs it off the main thread: the save syncs to disk, and the
-// main thread is the one that draws the status items.
+// main thread is the one that draws the status item.
 #[tauri::command]
 pub(crate) async fn set_tray_icon(
     badges: tauri::State<'_, TrayBadges>,
