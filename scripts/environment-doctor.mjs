@@ -186,7 +186,6 @@ const checks = [
     "nextest",
     "--version",
   ]),
-  managedToolCheck(toolInventory, "just", "just", "just", ["--version"]),
   managedToolCheck(toolInventory, "lefthook", "aqua:evilmartians/lefthook", "lefthook", [
     "version",
   ]),
