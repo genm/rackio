@@ -34,9 +34,13 @@ overrides:
   # The direct devDependency uses the patched 5.x release; this covers the
   # 4.x copy cosmiconfig resolves for @commitlint/load.
   js-yaml@>=4.0.0 <4.3.2: "4.3.3"
-  # GHSA-37g9-w4hg-h9qr: unbounded automatic pong responses exhaust memory,
+  # GHSA-37g9-w4hg-h9qr, GHSA-rx28-c24h-x234, GHSA-w7p6-25gg-jppr,
+  # GHSA-8862-65x6-997w and GHSA-25qv-j4h4-x525: WebSocket denial of service,
   # reached through the desktop test stack (vitest > happy-dom > ws).
-  ws@>=8.0.0 <8.23.0: "^8.23.1"
+  ws@>=8.0.0 <8.23.4: "^8.23.4"
+  # GHSA-rfgr-cjwv-66j6: ReDoS in range parsing, reached through
+  # @commitlint/is-ignored and @conventional-changelog/git-client.
+  semver@>=7.0.0 <7.8.6: "^7.8.6"
 allowBuilds:
   "@tauri-apps/cli": true
   esbuild: true
