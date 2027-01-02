@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.7
+# syntax=docker/dockerfile:1.29
 #
 # Build `rackio-agent` for linux/arm64 from this repository's source. Cargo
 # resolves the whole workspace even though the lab only builds the headless

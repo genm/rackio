@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.7
+# syntax=docker/dockerfile:1.29
 #
 # One NAT router image for every router in the lab. Its behaviour is chosen at
 # run time by `NAT_MODE` and friends rather than by forking the image, because
