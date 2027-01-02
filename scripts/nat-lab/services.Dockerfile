@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.7
+# syntax=docker/dockerfile:1.29
 #
 # The two off-path services the `direct_only_isolation` scenario needs: a DNS
 # resolver and an HTTP server, sitting on the monitored machine's own LAN.
