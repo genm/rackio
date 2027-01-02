@@ -167,7 +167,7 @@ mise run check
 Machine-readable reports are written under `test-results/`. UI review evidence
 is written under `output/playwright/`.
 
-`just release-check` combines the release build and cloud-independence binary
+`mise run release-check` combines the release build and cloud-independence binary
 scan. It must pass before any release artifact is published.
 
 ## License

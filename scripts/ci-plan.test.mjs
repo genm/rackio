@@ -266,7 +266,7 @@ const UNROUTED_BY_DESIGN = [
   // Local tooling that no CI job executes.
   [/^\.agents\//, "agent skills"],
   [/^\.codex\//, "agent environment"],
-  [/^(?:justfile|lefthook\.yml)$/, "local task and hook entrypoints"],
+  [/^lefthook\.yml$/, "local hook entrypoint"],
   [/^\.git(?:ignore|attributes)$/, "Git metadata; changes no checked-out content"],
   // Exercised only by scheduled or opt-in runs, never per pull request.
   [/^\.cargo\/mutants\.toml$/, "scheduled deep-verification"],

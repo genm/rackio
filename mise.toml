@@ -2,7 +2,6 @@
 node = "26.15.1"
 "github:pnpm/pnpm" = "12.29.0"
 rust = "1.100.1"
-just = "1.57.0"
 "aqua:evilmartians/lefthook" = "2.1.10"
 "aqua:gitleaks/gitleaks" = "8.30.1"
 "cargo:cargo-deny" = "0.20.2"
@@ -84,6 +83,7 @@ description = "Report local development environment readiness as JSON"
 run = "node scripts/environment-doctor.mjs --json"
 
 [tasks."doctor:relay"]
+alias = "doctor-relay"
 description = "Require both development and self-hosted relay environments"
 run = "node scripts/environment-doctor.mjs --json --require-relay"
 
@@ -92,22 +92,27 @@ description = "Run the monitoring agent in the foreground"
 run = "cargo run -p rackio-agent -- daemon"
 
 [tasks."desktop:dev"]
+alias = "desktop"
 description = "Run the Tauri desktop application in development mode"
 run = "pnpm --filter @rackio/desktop tauri dev"
 
 [tasks."frontend:dev"]
+alias = "frontend"
 description = "Run only the browser frontend in development mode"
 run = "pnpm --filter @rackio/desktop dev"
 
 [tasks."measure:desktop-build"]
+alias = "measure-desktop-build"
 description = "Measure a clean desktop debug build and enforce its disk budget"
 run = "node scripts/measure-desktop-build.mjs"
 
 [tasks."cache:report"]
+alias = "cache-report"
 description = "Report the local Cargo build cache size by directory, profile and category (read-only)"
 run = "node scripts/build-cache.mjs report"
 
 [tasks."cache:clean"]
+alias = "cache-clean"
 description = "Reclaim development build output via cargo clean; pass --dry-run to preview, --all for everything"
 # Refuses to run while a process executes from the cache, and never stops one.
 run = "node scripts/build-cache.mjs clean"
@@ -120,10 +125,12 @@ description = "Run the container NAT matrix and write per-scenario evidence to t
 run = "scripts/nat-lab/run.sh"
 
 [tasks."test:installer"]
+alias = "test-installer"
 description = "Verify Linux and macOS archive packaging, install, and checksum rejection"
 run = ["packaging/linux/install.test.sh", "packaging/macos/install.test.sh"]
 
 [tasks."test:pairing"]
+alias = "test-pairing"
 description = "Verify two-daemon pairing, live metrics, reuse rejection, reconnect, and address-change recovery"
 run = [
   "scripts/test-two-daemon-cleanup.sh",
@@ -132,6 +139,7 @@ run = [
 ]
 
 [tasks."check:windows-cross"]
+alias = "check-windows-cross"
 description = "Cross-compile-check the Windows-only code paths on a non-Windows host"
 # Needs a mingw-w64 linker (`brew install mingw-w64`, `apt install mingw-w64`).
 # `rackio-desktop` is excluded: Tauri needs a Windows webview SDK that cannot be
@@ -144,6 +152,7 @@ run = [
 ]
 
 [tasks."benchmark:agent"]
+alias = "benchmark-agent"
 description = "Enforce the release agent CPU and RSS budgets while idle and direct-only"
 run = [
   "cargo build --release -p rackio-agent",
@@ -164,6 +173,7 @@ run_windows = [
 ]
 
 [tasks."benchmark:agent-active-peer"]
+alias = "benchmark-agent-active-peer"
 description = "Enforce the release agent CPU, RSS and per-peer traffic budgets with a peer actively streaming"
 run = [
   "cargo build --release -p rackio-agent",
@@ -206,6 +216,7 @@ run = [
 ]
 
 [tasks."links:check"]
+alias = "links"
 description = "Verify every documented link still resolves"
 run = 'lychee --no-progress --max-concurrency 4 --accept 200,204,206,429 "*.md" "docs/**/*.md" "packaging/**/*.md"'
 
@@ -215,3 +226,32 @@ run = [
   "mkdir -p test-results",
   "gitleaks git . --redact=100 --report-format json --report-path test-results/gitleaks.json --exit-code 1 --no-banner",
 ]
+
+[tasks.test-rust]
+description = "Run the Rust workspace tests with nextest"
+run = "cargo nextest run --workspace"
+
+[tasks.coverage]
+description = "Write an LCOV coverage report for the Rust workspace"
+run = "cargo llvm-cov nextest --workspace --lcov --output-path test-results/coverage/lcov.info"
+
+[tasks.dependencies]
+description = "Check dependency policy, unused crates, license notices and secret history"
+run = [
+  "cargo deny check",
+  "cargo deny --manifest-path fuzz/Cargo.toml check",
+  "cargo machete",
+  { task = "licenses:check" },
+  { task = "secrets:history" },
+]
+
+[tasks.release-check]
+description = "Build the release agent and verify it has no cloud dependencies"
+run = [
+  "cargo build --release -p rackio-agent",
+  "scripts/check-release-binary-cloud-independence.sh",
+]
+
+[tasks.agent]
+description = "Run the rackio CLI; pass CLI arguments after the task name (use -- before --help)"
+run = "cargo run -p rackio-agent --"

@@ -114,7 +114,7 @@ duration, packet loss and relay byte count.
     absence of traffic to them is a result rather than an empty segment. Read
     `scope.does_not_prove` in its report before accepting it
 - [x] binary scan contains no upstream public relay/discovery hostname defaults;
-      run `just release-check`
+      run `mise run release-check`
 - [ ] relay cannot decode application protobuf frames
 - [x] logs contain no key, pairing secret or metric payload
 - [x] revoked, unknown and expired identities fail closed
